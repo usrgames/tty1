@@ -185,3 +185,20 @@ func TestASessionIsKeptForItsOwnerAlone(t *testing.T) {
 		t.Errorf("Remove with nothing there = %v, want nothing to do", err)
 	}
 }
+
+func TestATokenForPlayingIsHeldToItsShape(t *testing.T) {
+	good := "p1." + strings.Repeat("a", 54) + "." + strings.Repeat("b", 43)
+	c, got := answering(t, http.StatusOK, `{"token":"`+good+`","handle":"kyro"}`)
+	if p, err := c.Play(t.Context(), token); err != nil || p.Token != good || p.Handle != "kyro" {
+		t.Errorf("Play = %+v %v", p, err)
+	}
+	if r := (*got)[0]; r.Method != "POST" || r.URL.Path != "/v2/play" || r.Header.Get("Authorization") != "Bearer "+token {
+		t.Errorf("sent %s %s with %v", r.Method, r.URL.Path, r.Header)
+	}
+	for _, body := range []string{`{"token":"` + token + `","handle":"kyro"}`, `{"token":"p1.x.y","handle":"kyro"}`, `{"token":"` + good + `","handle":"Kyro!"}`} {
+		c, _ := answering(t, http.StatusOK, body)
+		if _, err := c.Play(t.Context(), token); !errors.Is(err, ErrNotAnswering) {
+			t.Errorf("Play answered %s = %v, want ErrNotAnswering", body, err)
+		}
+	}
+}

@@ -109,17 +109,20 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusCreated)
 			json.NewEncoder(w).Encode(map[string]string{"token": t, "handle": in.Handle})
 		}
-	case "GET /v2/whoami", "POST /v2/logout", "DELETE /v2/account":
+	case "GET /v2/whoami", "POST /v2/logout", "DELETE /v2/account", "POST /v2/play":
 		email, ok := f.tokens[token]
 		if !ok {
 			refuse(w, 401, "session", "not signed in")
 			return
 		}
-		switch r.Method {
-		case "GET":
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v2/whoami":
 			json.NewEncoder(w).Encode(map[string]string{"handle": f.accounts[email]})
 			return
-		case "DELETE":
+		case "POST /v2/play":
+			json.NewEncoder(w).Encode(map[string]string{"token": playToken, "handle": f.accounts[email]})
+			return
+		case "DELETE /v2/account":
 			delete(f.accounts, email)
 			for t, e := range f.tokens {
 				if e == email {
@@ -134,6 +137,10 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 	}
 }
+
+// playToken is the token for playing the fake arcade gives: of the arcade's shape, and the same
+// for every session, so that a test can look for it.
+var playToken = "p1." + strings.Repeat("a", 54) + "." + strings.Repeat("b", 43)
 
 // signingIn returns a world whose tty1 signs in at a fake arcade.
 func signingIn(t *testing.T) (*world, *fakeArcade) {
@@ -422,5 +429,63 @@ func TestTheArcadesWordsArePrintedAsWordsOnly(t *testing.T) {
 	w.answers("x")
 	if status, _, errs := w.run("login"); status != 1 || !strings.Contains(errs, "an email.") || strings.ContainsAny(errs, "\x1b\x07\u202e") {
 		t.Errorf("login = %d %q, want the words with nothing a terminal acts on", status, errs)
+	}
+}
+
+// aGame installs rustwake, as a program that says what it was given to play with.
+func aGame(t *testing.T, w *world) {
+	t.Helper()
+	program := "#!/bin/sh\necho \"$TTY1_PLAY $TTY1_RELAY\"\n"
+	w.publish("tty1", "v1.0.0", rel{})
+	w.publish("rustwake", "v0.1.0", rel{archive: pack(t, entry{name: "./", kind: '5'}, entry{name: "./rustwake", body: program})})
+	if status, out, errs := w.run("install", "rustwake"); status != 0 {
+		t.Fatalf("install = %d %s%s", status, out, errs)
+	}
+	w.app.Environ = []string{"TTY1_PLAY=inherited", "TTY1_RELAY=https://elsewhere.example", "HOME=/home/player"}
+}
+
+func TestAGameRunSignedInIsGivenATokenForPlayingAlone(t *testing.T) {
+	w, f := signingIn(t)
+	aGame(t, w)
+	w.answers("player@example.com", "123456", "kyro")
+	w.run("login")
+	s, _ := w.session()
+	status, out, errs := w.run("run", "rustwake")
+	if status != 0 || out != playToken+" "+f.srv.URL+"\n" || errs != "" {
+		t.Errorf("run signed in = %d %q %q, want the token for playing and its relay", status, out, errs)
+	}
+	if strings.Contains(out, s.Token) {
+		t.Error("the game was given the session's token")
+	}
+}
+
+func TestAGameRunSignedOutIsGivenNothingToPlayWith(t *testing.T) {
+	w, _ := signingIn(t)
+	aGame(t, w)
+	if status, out, errs := w.run("run", "rustwake"); status != 0 || out != " \n" || errs != "" {
+		t.Errorf("run signed out = %d %q %q, want nothing inherited passed on, and no note", status, out, errs)
+	}
+}
+
+func TestAGameRunWithNoTokenToHavePlaysAsAGuest(t *testing.T) {
+	w, f := signingIn(t)
+	aGame(t, w)
+	w.answers("player@example.com", "123456", "kyro")
+	w.run("login")
+	clear(f.tokens)
+	status, out, errs := w.run("run", "rustwake")
+	if status != 0 || out != " \n" || errs != "Your session ended, so rustwake plays as a guest. tty1 login signs you in again.\n" {
+		t.Errorf("run with the session ended = %d %q %q", status, out, errs)
+	}
+	if _, ok := w.session(); ok {
+		t.Error("the ended session was kept")
+	}
+
+	w.answers("player@example.com", "123456", "kyro")
+	w.run("login")
+	f.srv.Close()
+	status, out, errs = w.run("run", "rustwake")
+	if status != 0 || out != " \n" || !strings.HasPrefix(errs, "The arcade could not give rustwake a token for playing, so it plays as a guest: the arcade could not be reached") {
+		t.Errorf("run with the arcade gone = %d %q %q", status, out, errs)
 	}
 }

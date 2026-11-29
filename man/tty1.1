@@ -62,7 +62,8 @@ Starts an installed game and hands it the rest of the line.
 The game takes the place of
 .BR tty1 ,
 so it has the terminal to itself.
-This needs no network.
+Signed in, it first asks the arcade for a token for playing, for 5 seconds
+at most, and gives it to the game; without one, the game plays as a guest.
 .TP
 .B tty1 doctor
 Looks at the terminal it is running in and says what it found: whether the
@@ -201,6 +202,18 @@ there, and tty1's own in
 Where to sign in, instead of https://relay.usr.games: an https address, or
 http to this machine.
 A session is used only at the relay it was made at.
+.TP
+.B TTY1_PLAY
+Not read by
+.BR tty1 :
+given to a game it runs for a signed-in player, as a token for playing, with
+.B TTY1_RELAY
+naming where it is good.
+It opens the arcade's lobby as you and does nothing else, and ends after 12
+hours or when you sign out.
+Neither is passed on as
+.B tty1
+was given it.
 .TP
 .B XDG_DATA_HOME
 Where programs keep their data, if not in

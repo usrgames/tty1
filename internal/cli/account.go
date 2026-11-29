@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"usr.games/tty1/internal/arcade"
 )
@@ -255,4 +256,34 @@ func (a *App) refused(err error) error {
 		return errStopped
 	}
 	return errors.New(said(err))
+}
+
+// playing asks the arcade for a token for playing, for a game about to run, if a player is signed
+// in, and returns it with the relay it is good at. Not getting one is no failure: the game plays
+// as a guest, and a player who expected otherwise is told why in a line.
+func (a *App) playing(ctx context.Context, game string) (token, relay string) {
+	s, ok, err := a.signedIn()
+	if err != nil {
+		fmt.Fprintln(a.Err, Clean(err.Error()))
+		return "", ""
+	}
+	if !ok {
+		return "", ""
+	}
+	// A game is not kept waiting long for a network that is not there.
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	p, err := a.client(s.Relay).Play(ctx, s.Token)
+	switch {
+	case arcade.Kind(err) == "session":
+		if err := arcade.Remove(a.Shelf.Session()); err != nil {
+			fmt.Fprintln(a.Err, Clean(err.Error()))
+		}
+		fmt.Fprintf(a.Err, "Your session ended, so %s plays as a guest. tty1 login signs you in again.\n", game)
+		return "", ""
+	case err != nil:
+		fmt.Fprintf(a.Err, "The arcade could not give %s a token for playing, so it plays as a guest: %s.\n", game, Clean(strings.TrimSuffix(err.Error(), ".")))
+		return "", ""
+	}
+	return p.Token, s.Relay
 }

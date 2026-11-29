@@ -41,8 +41,11 @@ type App struct {
 	Released bool   // whether it was built by a release, and not by `go install` or by hand
 	Self     string // the file of the running program, which an update replaces
 
-	// Exec starts a game in this process's place, so that the game has the terminal to itself.
-	Exec func(program string, args []string) error
+	// Exec starts a game in this process's place, with env as its environment, so that the game
+	// has the terminal to itself.
+	Exec func(program string, args, env []string) error
+	// Environ is this process's environment, which a program tty1 starts is given.
+	Environ []string
 
 	// Relay is where a player signs in, such as https://relay.usr.games.
 	Relay string
@@ -115,7 +118,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		if len(rest) == 0 {
 			return a.misuse("tty1 run takes a game, as in: tty1 run rustwake")
 		}
-		return a.run(rest[0], rest[1:])
+		return a.run(ctx, rest[0], rest[1:])
 	case "man":
 		if len(rest) > 1 {
 			return a.misuse("tty1 man takes one game, or none for tty1's own page")
@@ -474,7 +477,7 @@ func (a *App) updateSelf(ctx context.Context) error {
 	return nil
 }
 
-func (a *App) run(name string, args []string) int {
+func (a *App) run(ctx context.Context, name string, args []string) int {
 	if !fetch.Name(name) {
 		return a.status(fmt.Errorf("%q is not the name of a game. tty1 ls lists them", name))
 	}
@@ -482,7 +485,17 @@ func (a *App) run(name string, args []string) int {
 	if !ok {
 		return a.status(fmt.Errorf("%s is not installed. Bring it home with: tty1 install %s", name, name))
 	}
-	if err := a.Exec(program, append([]string{name}, args...)); err != nil {
+	// A game is given a token for playing only as tty1 just had it, never one it inherited.
+	var env []string
+	for _, kv := range a.Environ {
+		if !strings.HasPrefix(kv, "TTY1_PLAY=") && !strings.HasPrefix(kv, "TTY1_RELAY=") {
+			env = append(env, kv)
+		}
+	}
+	if play, relay := a.playing(ctx, name); play != "" {
+		env = append(env, "TTY1_PLAY="+play, "TTY1_RELAY="+relay)
+	}
+	if err := a.Exec(program, append([]string{name}, args...), env); err != nil {
 		return a.status(fmt.Errorf("%s could not be started: %w", name, err))
 	}
 	return 0
