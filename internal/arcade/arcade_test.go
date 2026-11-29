@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 const token = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMN_-0" // the shape of the arcade's: 43 letters
@@ -140,6 +142,23 @@ func TestASessionIsKeptForItsOwnerAlone(t *testing.T) {
 		t.Errorf("Load of a session others can read = %v, want it refused", err)
 	}
 	os.Chmod(path, 0o600)
+
+	// A pipe left where the session goes is refused at once, not waited on: Ctrl-C could not
+	// end the wait, as tty1 catches it.
+	pipe := filepath.Join(filepath.Dir(path), "pipe.json")
+	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded := make(chan error, 1)
+	go func() { _, _, err := Load(pipe); loaded <- err }()
+	select {
+	case err := <-loaded:
+		if err == nil || !strings.Contains(err.Error(), "not a plain file") {
+			t.Errorf("Load of a pipe = %v, want it refused", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Load of a pipe waited on it")
+	}
 
 	link := filepath.Join(filepath.Dir(path), "link.json")
 	os.Symlink(path, link)

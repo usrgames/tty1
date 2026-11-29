@@ -56,7 +56,7 @@ tty1 account delete   # delete your account at once, once you type your handle
 
 The first time, `tty1 login` also asks for a handle: 3 to 16 lowercase letters and digits. Other players see the handle, never the email, and `tty1` does not keep the email.
 
-The session is kept in `session.json` in `tty1`'s folder, readable by you alone; `tty1` refuses one that others can read. A game that `tty1` runs is told where it is, in `TTY1_SESSION`, and reads it to play as you. A session ends at `tty1 logout`, with the account, or after 180 days unused.
+The session is kept in `session.json` in `tty1`'s folder, written so that only you can read it; `tty1` refuses one that is not yours, or whose mode lets others read it. A game that `tty1` runs is told where it is, in `TTY1_SESSION`, and reads it to play as you. A session ends at `tty1 logout`, with the account, or after 180 days unused.
 
 ## doctor
 
@@ -74,7 +74,7 @@ It says what the page `/terminals` of usr.games says, in the page's words. A tes
 | The list of games | `https://usr.games/etc/games.json` |
 | A game's releases | `https://github.com/usrgames/NAME.6/releases`: each game's own repository is private, and its releases are published from one beside it, named for its manual page |
 | `tty1`'s own releases | `https://github.com/usrgames/tty1/releases` |
-| Your session, if you are signed in | `~/.local/share/tty1/session.json`: the relay, your handle, and the token that stands for you there, readable by you alone |
+| Your session, if you are signed in | `~/.local/share/tty1/session.json`: the relay, your handle, and the token that stands for you there, mode `0600` |
 | Where you sign in | `https://relay.usr.games` |
 
 Four variables point it elsewhere, for trying it out: `TTY1_HOME` for the folder, `TTY1_SITE` for the site, `TTY1_RELEASES` for where the release repositories are, and `TTY1_RELAY` for where to sign in, https or http to this machine. None of them changes whose signature it accepts, and a session is used only at the relay it was made at.
