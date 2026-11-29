@@ -1,0 +1,247 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+
+	"usr.games/tty1/internal/arcade"
+)
+
+// errStopped is a prompt left with Ctrl-C or the end of the input.
+var errStopped = errors.New("Nothing was done.")
+
+// prompter reads the answers to tty1's questions, a line at a time, while watching for Ctrl-C:
+// tty1 catches it, so a question that only waited for a line could never be left.
+type prompter struct {
+	lines chan string // closed at the end of the input
+}
+
+// prompt returns the prompter of the app's input, made the first time it is asked for: one
+// reader for every question, so that what one read ahead is there for the next.
+func (a *App) prompt() *prompter {
+	if a.prompter == nil {
+		p, in := &prompter{lines: make(chan string)}, a.In
+		go func() {
+			sc := bufio.NewScanner(in)
+			for sc.Scan() {
+				p.lines <- sc.Text()
+			}
+			close(p.lines)
+		}()
+		a.prompter = p
+	}
+	return a.prompter
+}
+
+// ask asks a question and returns the answer, trimmed.
+func (a *App) ask(ctx context.Context, question string) (string, error) {
+	fmt.Fprint(a.Out, question+" ")
+	select {
+	case <-ctx.Done():
+		fmt.Fprintln(a.Out)
+		return "", errStopped
+	case line, ok := <-a.prompt().lines:
+		if !ok {
+			fmt.Fprintln(a.Out)
+			return "", errStopped
+		}
+		return strings.TrimSpace(line), nil
+	}
+}
+
+// said makes the arcade's words of a refusal a sentence to print on a line of its own.
+func said(err error) string {
+	words := strings.TrimSpace(Clean(err.Error()))
+	if words == "" {
+		return "The arcade refused that, and said nothing more."
+	}
+	words = sentence(words)
+	if !strings.HasSuffix(words, ".") {
+		words += "."
+	}
+	return words
+}
+
+// client is the arcade's sign-in at relay, as this tty1 calls it.
+func (a *App) client(relay string) arcade.Client {
+	return arcade.Client{Relay: relay, Agent: a.Net.Agent}
+}
+
+// signedIn returns the session kept on this machine, refusing one made at another relay than the
+// one tty1 is pointed at: its token is never sent anywhere else.
+func (a *App) signedIn() (arcade.Session, bool, error) {
+	s, ok, err := arcade.Load(a.Shelf.Session())
+	if err != nil || !ok {
+		return s, ok, err
+	}
+	if s.Relay != a.Relay {
+		return s, ok, fmt.Errorf("Signed in as %s at %s, not at %s. Point TTY1_RELAY at %s to use that session", s.Handle, s.Relay, a.Relay, s.Relay)
+	}
+	return s, ok, nil
+}
+
+func (a *App) login(ctx context.Context) error {
+	if err := arcade.Check(a.Relay); err != nil {
+		return err
+	}
+	if s, ok, err := arcade.Load(a.Shelf.Session()); err != nil {
+		return err
+	} else if ok {
+		return fmt.Errorf("Signed in as %s already. tty1 logout first to sign in as someone else.", s.Handle)
+	}
+	c := a.client(a.Relay)
+
+	email, err := a.ask(ctx, "Email:")
+	if err != nil {
+		return err
+	}
+	if email == "" {
+		return errors.New("An email is needed to sign in. Nothing was done.")
+	}
+	if err := c.Login(ctx, email); err != nil {
+		return a.refused(err)
+	}
+	fmt.Fprintf(a.Out, "A code is on its way to %s. It is good for 10 minutes.\n", Clean(email))
+
+	var signed arcade.Signed
+	for {
+		code, err := a.ask(ctx, "Code:")
+		if err != nil {
+			return err
+		}
+		signed, err = c.Code(ctx, email, code)
+		switch arcade.Kind(err) {
+		case "wrong-code", "code":
+			fmt.Fprintln(a.Err, said(err))
+			continue
+		case "no-code":
+			return fmt.Errorf("%s tty1 login asks for one.", said(err))
+		}
+		if err != nil {
+			return a.refused(err)
+		}
+		break
+	}
+
+	if signed.Ticket != "" {
+		ticket := signed.Ticket
+		fmt.Fprintln(a.Out, "Pick a handle, the name other players see: 3 to 16 lowercase letters and digits.")
+		for {
+			handle, err := a.ask(ctx, "Handle:")
+			if err != nil {
+				return err
+			}
+			if !arcade.Handle(handle) {
+				fmt.Fprintln(a.Err, "A handle is 3 to 16 lowercase letters and digits.")
+				continue
+			}
+			signed, err = c.Create(ctx, ticket, handle)
+			switch arcade.Kind(err) {
+			case "taken", "handle":
+				fmt.Fprintln(a.Err, said(err))
+				continue
+			case "no-ticket":
+				return fmt.Errorf("%s tty1 login starts again.", said(err))
+			}
+			if err != nil {
+				return a.refused(err)
+			}
+			break
+		}
+	}
+
+	if err := arcade.Save(a.Shelf.Session(), arcade.Session{Relay: a.Relay, Handle: signed.Handle, Token: signed.Token}); err != nil {
+		return fmt.Errorf("Signed in as %s, but the session could not be kept, so tty1 will not remember it: %w", signed.Handle, err)
+	}
+	fmt.Fprintf(a.Out, "Signed in as %s.\n", signed.Handle)
+	return nil
+}
+
+func (a *App) whoami(ctx context.Context) error {
+	s, ok, err := a.signedIn()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("No one is signed in. tty1 login signs you in.")
+	}
+	handle, err := a.client(s.Relay).Whoami(ctx, s.Token)
+	if arcade.Kind(err) == "session" {
+		if err := arcade.Remove(a.Shelf.Session()); err != nil {
+			return err
+		}
+		return errors.New("The session ended, so no one is signed in now. tty1 login signs you in.")
+	}
+	if err != nil {
+		return a.refused(err)
+	}
+	fmt.Fprintln(a.Out, handle)
+	return nil
+}
+
+func (a *App) logout(ctx context.Context) error {
+	s, ok, err := a.signedIn()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		fmt.Fprintln(a.Out, "No one is signed in.")
+		return nil
+	}
+	told := a.client(s.Relay).Logout(ctx, s.Token)
+	// Signed out here whatever the arcade said: the player asked for this machine to forget them.
+	if err := arcade.Remove(a.Shelf.Session()); err != nil {
+		return err
+	}
+	if told != nil && arcade.Kind(told) != "session" {
+		fmt.Fprintln(a.Out, "Signed out here; the arcade could not be told, so the session ends by itself after 180 days unused.")
+		return nil
+	}
+	fmt.Fprintln(a.Out, "Signed out.")
+	return nil
+}
+
+func (a *App) deleteAccount(ctx context.Context) error {
+	s, ok, err := a.signedIn()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("No one is signed in. tty1 login signs in the account to delete.")
+	}
+	fmt.Fprintf(a.Out, "This deletes the account %s at once, with every session of it.\n", s.Handle)
+	typed, err := a.ask(ctx, fmt.Sprintf("Type %s to go on:", s.Handle))
+	if err != nil {
+		return err
+	}
+	if typed != s.Handle {
+		return errors.New("Nothing was deleted.")
+	}
+	err = a.client(s.Relay).Delete(ctx, s.Token)
+	if arcade.Kind(err) == "session" {
+		if err := arcade.Remove(a.Shelf.Session()); err != nil {
+			return err
+		}
+		return errors.New("The session ended, so nothing was deleted. tty1 login, then tty1 account delete.")
+	}
+	if err != nil {
+		return a.refused(err)
+	}
+	if err := arcade.Remove(a.Shelf.Session()); err != nil {
+		return err
+	}
+	fmt.Fprintf(a.Out, "The account %s is deleted.\n", s.Handle)
+	return nil
+}
+
+// refused turns what a call came to into what to print, as a sentence: the arcade's own words,
+// or why it could not be asked.
+func (a *App) refused(err error) error {
+	if errors.Is(err, context.Canceled) {
+		return errStopped
+	}
+	return errors.New(said(err))
+}

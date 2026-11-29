@@ -1,0 +1,96 @@
+package arcade
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"syscall"
+)
+
+// Session is a player signed in: the relay that signed them in, their handle, and the token that
+// stands for them there. It is kept in a file only its owner can read, and holds no email.
+type Session struct {
+	Relay  string `json:"relay"`
+	Handle string `json:"handle"`
+	Token  string `json:"token"`
+}
+
+// maxSession is what a session file may weigh: a few hundred bytes are written.
+const maxSession = 4 << 10
+
+// Load reads the session kept at path. No file there means no one is signed in, and is no error.
+// A file that others on the machine can read, or that is a link, is refused, as ssh refuses such
+// a key: its token may already be someone else's.
+func Load(path string) (Session, bool, error) {
+	// O_NOFOLLOW, so that what is checked below is the file at path and not one a link names.
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Session{}, false, nil
+	}
+	if err != nil {
+		return Session{}, false, fmt.Errorf("the session in %s could not be read: %w", path, err)
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return Session{}, false, err
+	}
+	if !info.Mode().IsRegular() {
+		return Session{}, false, fmt.Errorf("%s is not a plain file, so tty1 will not use it as a session; remove it and sign in again", path)
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return Session{}, false, fmt.Errorf("%s can be read by others on this machine, so tty1 will not use it; remove it and sign in again", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, maxSession+1))
+	if err != nil {
+		return Session{}, false, err
+	}
+	var s Session
+	if len(data) > maxSession || json.Unmarshal(data, &s) != nil || Check(s.Relay) != nil || !Handle(s.Handle) || !secretShape.MatchString(s.Token) {
+		return Session{}, false, fmt.Errorf("%s is not a session tty1 wrote; remove it and sign in again", path)
+	}
+	return s, true, nil
+}
+
+// Save keeps a session at path, readable by its owner alone. It is written beside where it goes
+// and moved there in one step, so that a session file is whole or not there at all.
+func Save(path string, s Session) error {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	// CreateTemp makes the file readable and writable by its owner alone.
+	f, err := os.CreateTemp(dir, ".session-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+// Remove removes the session kept at path, if there is one.
+func Remove(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	return nil
+}

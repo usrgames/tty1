@@ -63,9 +63,10 @@ func newWorld(t *testing.T) *world {
 		OS:      "linux", Arch: "amd64",
 		Version: "v1.0.0", Released: true, Self: self,
 		// A test cannot give its own process away, so the game is run and its words kept.
-		Exec: func(program string, args []string) error {
+		Exec: func(program string, args, env []string) error {
 			cmd := exec.Command(program, args[1:]...)
 			cmd.Stdout = &w.out
+			cmd.Env = env
 			return cmd.Run()
 		},
 	}
