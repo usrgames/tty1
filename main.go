@@ -83,9 +83,8 @@ func main() {
 		Version: v, Released: released, Self: self,
 		// The game takes this process's place: it gets the terminal, the signals and the exit
 		// status with no tty1 left standing between.
-		Exec:    func(program string, args, env []string) error { return syscall.Exec(program, args, env) },
-		Environ: os.Environ(),
-		Relay:   or("TTY1_RELAY", arcade.Relay),
+		Exec:  func(program string, args []string) error { return syscall.Exec(program, args, os.Environ()) },
+		Relay: or("TTY1_RELAY", arcade.Relay),
 		// The one thing tty1 asks of glonk: the question a game asks its terminal as it starts.
 		Probe:  func() (engine.Terminal, error) { return engine.Probe(engine.Config{}) },
 		Manual: manual,

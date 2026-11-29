@@ -56,7 +56,7 @@ tty1 account delete   # delete your account at once, once you type your handle
 
 The first time, `tty1 login` also asks for a handle: 3 to 16 lowercase letters and digits. Other players see the handle, never the email, and `tty1` does not keep the email.
 
-The session is kept in `session.json` in `tty1`'s folder, written so that only you can read it; `tty1` refuses one that is not yours, or whose mode lets others read it. A game that `tty1` runs is told where it is, in `TTY1_SESSION`, and reads it to play as you. A session ends at `tty1 logout`, with the account, or after 180 days unused.
+The session is kept in `session.json` in `tty1`'s folder, written so that only you can read it; `tty1` refuses one that is not yours, or whose mode lets others read it. A session ends at `tty1 logout`, with the account, or after 180 days unused.
 
 ## doctor
 

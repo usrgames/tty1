@@ -41,7 +41,7 @@ func (a *App) man(rest []string) error {
 	if err != nil {
 		return fmt.Errorf("this machine has no man to show a page with. The page is the file %s", page)
 	}
-	if err := a.Exec(man, []string{"man", page}, a.Environ); err != nil {
+	if err := a.Exec(man, []string{"man", page}); err != nil {
 		return fmt.Errorf("man could not be started: %w", err)
 	}
 	return nil

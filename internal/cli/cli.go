@@ -41,14 +41,11 @@ type App struct {
 	Released bool   // whether it was built by a release, and not by `go install` or by hand
 	Self     string // the file of the running program, which an update replaces
 
-	// Exec starts a game in this process's place, with env as its environment, so that the game
-	// has the terminal to itself.
-	Exec func(program string, args, env []string) error
+	// Exec starts a game in this process's place, so that the game has the terminal to itself.
+	Exec func(program string, args []string) error
 
 	// Relay is where a player signs in, such as https://relay.usr.games.
 	Relay string
-	// Environ is this process's environment, which a game is started with, and the session's path.
-	Environ []string
 
 	// Probe asks the terminal tty1 is running in what it can do, as a game would at its start.
 	Probe func() (engine.Terminal, error)
@@ -485,16 +482,7 @@ func (a *App) run(name string, args []string) int {
 	if !ok {
 		return a.status(fmt.Errorf("%s is not installed. Bring it home with: tty1 install %s", name, name))
 	}
-	// The game is told where the session is kept, so that it can sign in as the player. Only the
-	// path: the game reads the file, which may not be there.
-	var env []string
-	for _, kv := range a.Environ {
-		if !strings.HasPrefix(kv, "TTY1_SESSION=") {
-			env = append(env, kv)
-		}
-	}
-	env = append(env, "TTY1_SESSION="+a.Shelf.Session())
-	if err := a.Exec(program, append([]string{name}, args...), env); err != nil {
+	if err := a.Exec(program, append([]string{name}, args...)); err != nil {
 		return a.status(fmt.Errorf("%s could not be started: %w", name, err))
 	}
 	return 0

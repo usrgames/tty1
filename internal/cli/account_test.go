@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -423,19 +422,5 @@ func TestTheArcadesWordsArePrintedAsWordsOnly(t *testing.T) {
 	w.answers("x")
 	if status, _, errs := w.run("login"); status != 1 || !strings.Contains(errs, "an email.") || strings.ContainsAny(errs, "\x1b\x07\u202e") {
 		t.Errorf("login = %d %q, want the words with nothing a terminal acts on", status, errs)
-	}
-}
-
-func TestAGameIsToldWhereTheSessionIs(t *testing.T) {
-	w := newWorld(t)
-	program := "#!/bin/sh\necho \"$TTY1_SESSION\"\n"
-	w.publish("tty1", "v1.0.0", rel{})
-	w.publish("rustwake", "v0.1.0", rel{archive: pack(t, entry{name: "./", kind: '5'}, entry{name: "./rustwake", body: program})})
-	if status, out, errs := w.run("install", "rustwake"); status != 0 {
-		t.Fatalf("install = %d %s%s", status, out, errs)
-	}
-	w.app.Environ = []string{"TTY1_SESSION=/somewhere/else", "HOME=/home/player"}
-	if status, out, errs := w.run("run", "rustwake"); status != 0 || out != filepath.Join(w.app.Shelf.Dir(), "session.json")+"\n" {
-		t.Errorf("run = %d %q %s, want the game told the session's path, and only that one", status, out, errs)
 	}
 }
