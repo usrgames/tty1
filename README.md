@@ -33,8 +33,8 @@ The archive holds `tty1`, its `LICENSE`, and its manual page, `tty1.1`.
 - **Nothing is unpacked before it is checked.** A release's manifest has to carry the studio's signature. The archive is downloaded to its end and held to the size and the SHA-256 the manifest gives. Only then is it unpacked.
 - **An archive is unpacked strictly.** Plain files with plain names, and nothing else: a path, a link, a device, or more than a release can hold stops it.
 - **A game is put in place whole.** It is unpacked beside where it will live and moved in with one step. If anything fails, the game that was there is as it was.
-- **It does not go back.** A "newest" release that is older than the one installed is refused, since that is what a release put back by someone else looks like.
-- **The list of games is not trusted.** It says what to offer. Whatever name it is given, `tty1` installs only what the studio signed under that exact name.
+- **It does not go back.** A "newest" release that is older than the one installed is refused, since that is what a release put back by someone else looks like. So is one older than the release the site's list of games names, on a first install as on an update. If the list cannot be read, the install goes ahead and says it could not check.
+- **The list of games is not trusted.** It says what to offer, and how old a release may be at least. Whatever it says, `tty1` installs only what the studio signed under that exact name.
 - **`tty1` replaces itself only if a release built it.** Built with `go install`, it says to update the same way.
 
 ## doctor
@@ -82,7 +82,7 @@ A release holds `manifest.json`, which names every file with its size and SHA-25
 - it was made with a certificate, and the built-in root signed that certificate;
 - the certificate is for the studio's releases, is in date by this machine's clock, and carries no condition `tty1` does not understand;
 - the signature matches the manifest, to the byte;
-- the manifest is the one asked for: this program, and a version no older than the one installed.
+- the manifest is the one asked for: this program, and a version no older than the one installed, nor than the one the list of games names.
 
 Then a file is accepted only if the manifest names it, and it has the size and the SHA-256 the manifest gives.
 

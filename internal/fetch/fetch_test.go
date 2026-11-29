@@ -32,7 +32,7 @@ func serve(t *testing.T, answers map[string]string) (Client, *[]string) {
 	return Client{Site: srv.URL, Releases: srv.URL + "/usrgames", Agent: "tty1/test"}, &agents
 }
 
-const list = `{"schema": 1, "games": [{"name": "breakshot", "players": "2p net", "blurb": "Eight-ball pool."}, {"name": "rustwake", "players": "1p", "blurb": "Rogue machines."}]}`
+const list = `{"schema": 1, "games": [{"name": "breakshot", "players": "2p net", "blurb": "Eight-ball pool.", "version": "v0.11.0"}, {"name": "rustwake", "players": "1p", "blurb": "Rogue machines."}]}`
 
 func TestTheSitesListIsRead(t *testing.T) {
 	c, agents := serve(t, map[string]string{"/etc/games.json": list})
@@ -40,7 +40,7 @@ func TestTheSitesListIsRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(games) != 2 || games[0] != (Game{"breakshot", "2p net", "Eight-ball pool."}) || games[1].Name != "rustwake" {
+	if len(games) != 2 || games[0] != (Game{"breakshot", "2p net", "Eight-ball pool.", "v0.11.0"}) || games[1].Name != "rustwake" {
 		t.Errorf("wanted breakshot and rustwake as the site lists them, got %+v", games)
 	}
 	if len(*agents) != 1 || (*agents)[0] != "tty1/test" {

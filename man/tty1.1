@@ -90,7 +90,9 @@ The one key
 .B tty1
 trusts is built into it.
 .IP 2. 4
-The release must not be older than the one installed.
+The release must not be older than the one installed,
+nor than the one the list of games names.
+If the list cannot be read, the install goes ahead and says so.
 .IP 3. 4
 The archive for this machine is downloaded to its end and has to have the
 size and the SHA-256 the manifest gives.
@@ -101,7 +103,7 @@ else.
 The game is unpacked beside where it will live and moved into place whole.
 .PP
 The list of games is not trusted.
-It says what to offer.
+It says what to offer, and how old a release may be at least.
 Whatever name it is given,
 .B tty1
 installs only what the studio signed under that exact name.
