@@ -1,4 +1,5 @@
-// Package cli is tty1's commands: ls, install, update, run, doctor and man. The first four are a few
+// Package cli is tty1's commands: ls, install, update, run, doctor and man, and login, logout, whoami
+// and account delete, which sign a player in to the arcade (account.go). The first four are a few
 // steps over the packages beside this one, in an order that matters: a release is checked before anything of it
 // is unpacked, unpacked before anything of it is put in place, and put in place whole.
 package cli
@@ -28,6 +29,7 @@ import (
 // App is tty1, with everything it touches handed to it, so that a test can hand it a shelf in a
 // temporary folder, a network that is one local server, and a studio made for the test.
 type App struct {
+	In       io.Reader // where the answers to login's questions are read from
 	Out, Err io.Writer
 	Shelf    shelf.Shelf
 	Net      fetch.Client
@@ -39,14 +41,22 @@ type App struct {
 	Released bool   // whether it was built by a release, and not by `go install` or by hand
 	Self     string // the file of the running program, which an update replaces
 
-	// Exec starts a game in this process's place, so that the game has the terminal to itself.
-	Exec func(program string, args []string) error
+	// Exec starts a game in this process's place, with env as its environment, so that the game
+	// has the terminal to itself.
+	Exec func(program string, args, env []string) error
+
+	// Relay is where a player signs in, such as https://relay.usr.games.
+	Relay string
+	// Environ is this process's environment, which a game is started with, and the session's path.
+	Environ []string
 
 	// Probe asks the terminal tty1 is running in what it can do, as a game would at its start.
 	Probe func() (engine.Terminal, error)
 
 	// Manual is tty1's own manual page, as it is written in man/tty1.1.
 	Manual []byte
+
+	prompter *prompter
 }
 
 // Names no game may have: they are the studio's own programs, which install another way. The
@@ -65,6 +75,10 @@ const usage = `tty1 is the usr.games launcher: it brings the games home, keeps t
   tty1 run NAME [...]     start a game
   tty1 doctor             say what this terminal can do
   tty1 man [NAME]         show the manual page of a game, or this program's
+  tty1 login              sign in to the arcade, with a code mailed to you
+  tty1 logout             sign out
+  tty1 whoami             say who is signed in
+  tty1 account delete     delete your account, at once
   tty1 help               show this
   tty1 --version          say which tty1 this is
 
@@ -115,6 +129,17 @@ func (a *App) Run(ctx context.Context, args []string) int {
 			return a.misuse("tty1 doctor takes nothing after it")
 		}
 		return a.doctor()
+	case "login", "logout", "whoami":
+		if len(rest) != 0 {
+			return a.misuse("tty1 " + cmd + " takes nothing after it")
+		}
+		do := map[string]func(context.Context) error{"login": a.login, "logout": a.logout, "whoami": a.whoami}[cmd]
+		return a.status(do(ctx))
+	case "account":
+		if len(rest) != 1 || rest[0] != "delete" {
+			return a.misuse("tty1 account takes delete, as in: tty1 account delete")
+		}
+		return a.status(a.deleteAccount(ctx))
 	default:
 		if fetch.Name(cmd) {
 			return a.misuse(fmt.Sprintf("tty1 does not know %q. To start a game: tty1 run %s", cmd, cmd))
@@ -460,7 +485,16 @@ func (a *App) run(name string, args []string) int {
 	if !ok {
 		return a.status(fmt.Errorf("%s is not installed. Bring it home with: tty1 install %s", name, name))
 	}
-	if err := a.Exec(program, append([]string{name}, args...)); err != nil {
+	// The game is told where the session is kept, so that it can sign in as the player. Only the
+	// path: the game reads the file, which may not be there.
+	var env []string
+	for _, kv := range a.Environ {
+		if !strings.HasPrefix(kv, "TTY1_SESSION=") {
+			env = append(env, kv)
+		}
+	}
+	env = append(env, "TTY1_SESSION="+a.Shelf.Session())
+	if err := a.Exec(program, append([]string{name}, args...), env); err != nil {
 		return a.status(fmt.Errorf("%s could not be started: %w", name, err))
 	}
 	return 0

@@ -46,7 +46,8 @@ func TestThePageNamesEveryCommandTheHelpNames(t *testing.T) {
 			continue
 		}
 		commands++
-		if !strings.Contains(synopsis, ".B tty1 "+words[1]+"\n") {
+		// A command that takes a word, as account takes delete, has it on the same line.
+		if !strings.Contains(synopsis, ".B tty1 "+words[1]+"\n") && !strings.Contains(synopsis, ".B tty1 "+strings.Join(words[1:min(3, len(words))], " ")+"\n") {
 			t.Errorf("the help names `tty1 %s`, and the page's synopsis does not", words[1])
 		}
 		if !strings.Contains(description, "tty1 "+words[1]) {
@@ -57,8 +58,8 @@ func TestThePageNamesEveryCommandTheHelpNames(t *testing.T) {
 		t.Fatalf("found only %d commands in the help, which this test reads line by line: has its layout changed?", commands)
 	}
 	for _, want := range []string{
-		".SH FILES", "~/.local/share/tty1/games/", "~/.local/share/tty1/staging/", "~/.local/share/tty1/man/tty1.1",
-		".SH ENVIRONMENT", ".B TTY1_HOME", ".B TTY1_SITE", ".B TTY1_RELEASES", ".B XDG_DATA_HOME",
+		".SH FILES", "~/.local/share/tty1/games/", "~/.local/share/tty1/staging/", "~/.local/share/tty1/man/tty1.1", "~/.local/share/tty1/session.json",
+		".SH ENVIRONMENT", ".B TTY1_HOME", ".B TTY1_SITE", ".B TTY1_RELEASES", ".B TTY1_RELAY", ".B TTY1_SESSION", ".B XDG_DATA_HOME",
 		".SH EXIT STATUS", ".B 0\n", ".B 1\n", ".B 2\n",
 	} {
 		if !strings.Contains(page, want) {

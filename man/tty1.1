@@ -1,4 +1,4 @@
-.TH TTY1 1 2026-11-22 usr.games "General Commands Manual"
+.TH TTY1 1 2026-11-29 usr.games "General Commands Manual"
 .SH NAME
 tty1 \- the usr.games launcher
 .SH SYNOPSIS
@@ -18,6 +18,14 @@ tty1 \- the usr.games launcher
 .br
 .B tty1 man
 .RI [ name ]
+.br
+.B tty1 login
+.br
+.B tty1 logout
+.br
+.B tty1 whoami
+.br
+.B tty1 account delete
 .br
 .B tty1 help
 .br
@@ -69,6 +77,28 @@ of this machine.
 With no name, or the name
 .BR tty1 ,
 it shows this page.
+.TP
+.B tty1 login
+Signs you in to the arcade.
+It asks for your email and mails a code of six digits to it, good for 10
+minutes and five tries; typed back, the code signs you in.
+The first time, it also asks for a handle: the name other players see, 3 to
+16 lowercase letters and digits.
+They see your handle, never your email, and
+.B tty1
+does not keep the email.
+.TP
+.B tty1 logout
+Signs you out, here and at the arcade.
+If the arcade cannot be reached, the session is forgotten here all the same,
+and ends there by itself after 180 days unused.
+.TP
+.B tty1 whoami
+Prints the handle you are signed in as, or says that no one is.
+.TP
+.B tty1 account delete
+Deletes your account at the arcade at once, with every session of it, once
+you have typed your handle to be sure.
 .TP
 .B tty1 help
 Shows the commands.
@@ -125,6 +155,15 @@ installed.
 An installed game: what its archive held, and the manifest that vouched for
 it.
 .TP
+.I ~/.local/share/tty1/session.json
+The session of whoever is signed in: the relay, the handle, and the token
+that stands for them there.
+Only you can read it, and
+.B tty1
+refuses one that others can.
+.B tty1 logout
+removes it.
+.TP
 .I ~/.local/share/tty1/staging/
 A release while it is downloaded and checked.
 It is empty when
@@ -158,6 +197,18 @@ A game's releases are in its repository named
 there, and tty1's own in
 .IR tty1 .
 .TP
+.B TTY1_RELAY
+Where to sign in, instead of https://relay.usr.games: an https address, or
+http to this machine.
+A session is used only at the relay it was made at.
+.TP
+.B TTY1_SESSION
+Not read by
+.BR tty1 :
+given to every game it runs, as the path of the session file, so that the
+game can play as you.
+No file there means no one is signed in.
+.TP
 .B XDG_DATA_HOME
 Where programs keep their data, if not in
 .IR ~/.local/share .
@@ -167,7 +218,7 @@ What
 .B tty1 doctor
 goes by for colour, as the games do.
 .PP
-The first three are for trying
+The first four are for trying
 .B tty1
 out.
 None of them changes whose signature it accepts.

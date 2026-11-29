@@ -9,9 +9,10 @@
 //
 // It asks the site for the list of games and each game's repository for its newest release,
 // checks a release against the studio's signature before anything of it is unpacked, and keeps
-// what it installs in one folder of its own, ~/.local/share/tty1. Three variables point it
-// elsewhere, for trying it out: TTY1_HOME for that folder, TTY1_SITE for the site, and
-// TTY1_RELEASES for where the release repositories are. None of them changes whose signature it
+// what it installs in one folder of its own, ~/.local/share/tty1. It also signs a player in to the
+// arcade, and keeps the session in that folder. Four variables point it elsewhere, for trying it
+// out: TTY1_HOME for that folder, TTY1_SITE for the site, TTY1_RELEASES for where the release
+// repositories are, and TTY1_RELAY for where to sign in. None of them changes whose signature it
 // accepts.
 package main
 
@@ -29,6 +30,7 @@ import (
 
 	"glonk.dev/engine"
 
+	"usr.games/tty1/internal/arcade"
 	"usr.games/tty1/internal/cli"
 	"usr.games/tty1/internal/fetch"
 	"usr.games/tty1/internal/release"
@@ -72,7 +74,7 @@ func main() {
 		return otherwise
 	}
 	app := &cli.App{
-		Out: os.Stdout, Err: os.Stderr,
+		In: os.Stdin, Out: os.Stdout, Err: os.Stderr,
 		Shelf:   games,
 		Net:     fetch.Client{Site: or("TTY1_SITE", fetch.Site), Releases: or("TTY1_RELEASES", fetch.Releases), Agent: "tty1/" + v},
 		Signers: release.Studio(),
@@ -81,7 +83,9 @@ func main() {
 		Version: v, Released: released, Self: self,
 		// The game takes this process's place: it gets the terminal, the signals and the exit
 		// status with no tty1 left standing between.
-		Exec: func(program string, args []string) error { return syscall.Exec(program, args, os.Environ()) },
+		Exec:    func(program string, args, env []string) error { return syscall.Exec(program, args, env) },
+		Environ: os.Environ(),
+		Relay:   or("TTY1_RELAY", arcade.Relay),
 		// The one thing tty1 asks of glonk: the question a game asks its terminal as it starts.
 		Probe:  func() (engine.Terminal, error) { return engine.Probe(engine.Config{}) },
 		Manual: manual,

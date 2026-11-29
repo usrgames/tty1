@@ -1,0 +1,400 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"usr.games/tty1/internal/arcade"
+)
+
+// fakeArcade speaks sign-in's protocol, v2, as the arcade does, for one email at a time, and
+// keeps what it was sent.
+type fakeArcade struct {
+	t   *testing.T
+	srv *httptest.Server
+
+	mu       sync.Mutex
+	code     string            // the code it mailed last
+	tries    int               // the guesses at it
+	accounts map[string]string // handle by email
+	tickets  map[string]string // email by ticket
+	tokens   map[string]string // email by token
+	made     int
+	calls    []string // each call, as "METHOD /path"
+	origin   bool     // whether any call named a web page
+	broken   bool     // answer every call as DigitalOcean's edge does a 503
+}
+
+func newFakeArcade(t *testing.T) *fakeArcade {
+	f := &fakeArcade{t: t, accounts: map[string]string{}, tickets: map[string]string{}, tokens: map[string]string{}}
+	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	t.Cleanup(f.srv.Close)
+	return f
+}
+
+// secret makes a token or a ticket of the arcade's shape: 43 letters.
+func (f *fakeArcade) secret() string {
+	f.made++
+	return fmt.Sprintf("%043d", f.made)
+}
+
+func refuse(w http.ResponseWriter, status int, kind, words string) {
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]string{"error": words, "kind": kind})
+}
+
+func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
+	f.origin = f.origin || r.Header.Get("Origin") != ""
+	if f.broken {
+		w.WriteHeader(http.StatusGatewayTimeout)
+		io.WriteString(w, "<!DOCTYPE html><p>Error code: 503</p>")
+		return
+	}
+	var in struct{ Email, Code, Ticket, Handle string }
+	json.NewDecoder(r.Body).Decode(&in)
+	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	switch r.Method + " " + r.URL.Path {
+	case "POST /v2/login":
+		f.code, f.tries = "123456", 0
+		w.WriteHeader(http.StatusAccepted)
+	case "POST /v2/login/code":
+		switch {
+		case f.code == "" || f.tries >= 5:
+			refuse(w, 400, "no-code", "no code is waiting for that email, or it ended; ask for a new one")
+		case in.Code != f.code:
+			f.tries++
+			refuse(w, 400, "wrong-code", "that is not the code")
+		default:
+			f.code = ""
+			if handle, ok := f.accounts[in.Email]; ok {
+				t := f.secret()
+				f.tokens[t] = in.Email
+				json.NewEncoder(w).Encode(map[string]string{"token": t, "handle": handle})
+				return
+			}
+			t := f.secret()
+			f.tickets[t] = in.Email
+			json.NewEncoder(w).Encode(map[string]string{"ticket": t})
+		}
+	case "POST /v2/account":
+		email, ok := f.tickets[in.Ticket]
+		taken := false
+		for _, h := range f.accounts {
+			taken = taken || h == in.Handle
+		}
+		switch {
+		case !ok:
+			refuse(w, 400, "no-ticket", "that sign-in ended; ask for a new code")
+		case in.Handle == "root":
+			refuse(w, 400, "handle", "a handle is 3 to 16 lowercase letters and digits, and not one the arcade keeps for itself")
+		case taken:
+			refuse(w, 409, "taken", "that handle is taken")
+		default:
+			delete(f.tickets, in.Ticket)
+			f.accounts[email] = in.Handle
+			t := f.secret()
+			f.tokens[t] = email
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]string{"token": t, "handle": in.Handle})
+		}
+	case "GET /v2/whoami", "POST /v2/logout", "DELETE /v2/account":
+		email, ok := f.tokens[token]
+		if !ok {
+			refuse(w, 401, "session", "not signed in")
+			return
+		}
+		switch r.Method {
+		case "GET":
+			json.NewEncoder(w).Encode(map[string]string{"handle": f.accounts[email]})
+			return
+		case "DELETE":
+			delete(f.accounts, email)
+			for t, e := range f.tokens {
+				if e == email {
+					delete(f.tokens, t)
+				}
+			}
+		default:
+			delete(f.tokens, token)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// signingIn returns a world whose tty1 signs in at a fake arcade.
+func signingIn(t *testing.T) (*world, *fakeArcade) {
+	t.Helper()
+	w := newWorld(t)
+	f := newFakeArcade(t)
+	w.app.Relay = f.srv.URL
+	return w, f
+}
+
+// answers makes these lines what tty1's questions are answered with, from now on.
+func (w *world) answers(lines ...string) {
+	w.app.In = strings.NewReader(strings.Join(lines, "\n") + "\n")
+	w.app.prompter = nil
+}
+
+// session returns the session kept on the shelf, if there is one.
+func (w *world) session() (arcade.Session, bool) {
+	w.t.Helper()
+	s, ok, err := arcade.Load(w.app.Shelf.Session())
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return s, ok
+}
+
+func TestANewPlayerSignsUpAndStaysSignedIn(t *testing.T) {
+	w, f := signingIn(t)
+	w.answers("player@example.com", "123456", "kyro")
+	status, out, errs := w.run("login")
+	want := "Email: A code is on its way to player@example.com. It is good for 10 minutes.\n" +
+		"Code: Pick a handle, the name other players see: 3 to 16 lowercase letters and digits.\n" +
+		"Handle: Signed in as kyro.\n"
+	if status != 0 || out != want {
+		t.Fatalf("login = %d\n%q\nwant\n%q\n%s", status, out, want, errs)
+	}
+	s, ok := w.session()
+	if !ok || s.Handle != "kyro" || s.Relay != f.srv.URL {
+		t.Fatalf("the session kept = %+v %v", s, ok)
+	}
+	data, _ := os.ReadFile(w.app.Shelf.Session())
+	if strings.Contains(string(data), "example.com") {
+		t.Errorf("the session file holds the email: %s", data)
+	}
+	if info, _ := os.Stat(w.app.Shelf.Session()); info.Mode().Perm() != 0o600 {
+		t.Errorf("the session file's mode = %v, want 0600", info.Mode().Perm())
+	}
+	if status, out, _ := w.run("whoami"); status != 0 || out != "kyro\n" {
+		t.Errorf("whoami = %d %q, want kyro", status, out)
+	}
+	if f.origin {
+		t.Error("a call named a web page in Origin, which the arcade refuses")
+	}
+}
+
+func TestAPlayerWithAnAccountIsNotAskedForAHandle(t *testing.T) {
+	w, f := signingIn(t)
+	f.accounts["player@example.com"] = "kyro"
+	w.answers("player@example.com", "123456")
+	if status, out, errs := w.run("login"); status != 0 || strings.Contains(out, "Handle:") || !strings.HasSuffix(out, "Signed in as kyro.\n") {
+		t.Errorf("login = %d %q %s, want signed in with no handle asked for", status, out, errs)
+	}
+}
+
+func TestAWrongCodeIsAskedForAgainUntilTheArcadeEndsIt(t *testing.T) {
+	w, _ := signingIn(t)
+	w.answers("player@example.com", "000000", "12345", "123456", "kyro")
+	if status, _, errs := w.run("login"); status != 0 || errs != "That is not the code.\nThat is not the code.\n" {
+		t.Errorf("login with two wrong codes, then the right one = %d %q", status, errs)
+	}
+
+	w, _ = signingIn(t)
+	w.answers("player@example.com", "000001", "000002", "000003", "000004", "000005", "123456")
+	status, _, errs := w.run("login")
+	if status != 1 || !strings.HasSuffix(errs, "No code is waiting for that email, or it ended; ask for a new one. tty1 login asks for one.\n") {
+		t.Errorf("login with five wrong codes = %d %q, want it to stop when the arcade ends the code", status, errs)
+	}
+	if _, ok := w.session(); ok {
+		t.Error("a session was kept from a code that ended")
+	}
+}
+
+func TestAHandleTakenOrMisshapenIsAskedForAgain(t *testing.T) {
+	w, f := signingIn(t)
+	f.accounts["other@example.com"] = "kyro"
+	w.answers("player@example.com", "123456", "Kyro!", "root", "kyro", "kyro2")
+	calls := len(f.calls)
+	status, out, errs := w.run("login")
+	want := "A handle is 3 to 16 lowercase letters and digits.\n" +
+		"A handle is 3 to 16 lowercase letters and digits, and not one the arcade keeps for itself.\n" +
+		"That handle is taken.\n"
+	if status != 0 || errs != want || !strings.HasSuffix(out, "Signed in as kyro2.\n") {
+		t.Errorf("login = %d %q\nerrors %q\nwant %q", status, out, errs, want)
+	}
+	// Kyro! was turned away here, before the arcade was asked.
+	if n := len(f.calls) - calls; n != 5 {
+		t.Errorf("%d calls to the arcade, want 5: login, code, and three handles", n)
+	}
+}
+
+func TestLoginWhenSignedInSaysSo(t *testing.T) {
+	w, f := signingIn(t)
+	w.answers("player@example.com", "123456", "kyro")
+	w.run("login")
+	calls := len(f.calls)
+	w.answers("other@example.com")
+	if status, _, errs := w.run("login"); status != 1 || errs != "Signed in as kyro already. tty1 logout first to sign in as someone else.\n" {
+		t.Errorf("login again = %d %q", status, errs)
+	}
+	if len(f.calls) != calls {
+		t.Error("login again asked the arcade for a code")
+	}
+}
+
+func TestLogoutEndsTheSessionHereAndThere(t *testing.T) {
+	w, f := signingIn(t)
+	w.answers("player@example.com", "123456", "kyro")
+	w.run("login")
+	if status, out, _ := w.run("logout"); status != 0 || out != "Signed out.\n" {
+		t.Errorf("logout = %d %q", status, out)
+	}
+	if _, ok := w.session(); ok || len(f.tokens) != 0 {
+		t.Errorf("after logout: a session kept here %v, sessions at the arcade %d; want none", ok, len(f.tokens))
+	}
+	if status, _, errs := w.run("whoami"); status != 1 || errs != "No one is signed in. tty1 login signs you in.\n" {
+		t.Errorf("whoami after logout = %d %q", status, errs)
+	}
+	if status, out, _ := w.run("logout"); status != 0 || out != "No one is signed in.\n" {
+		t.Errorf("logout with no one signed in = %d %q", status, out)
+	}
+}
+
+func TestLogoutWithTheArcadeGoneForgetsTheSessionAllTheSame(t *testing.T) {
+	w, f := signingIn(t)
+	w.answers("player@example.com", "123456", "kyro")
+	w.run("login")
+	f.srv.Close()
+	if status, out, _ := w.run("logout"); status != 0 || out != "Signed out here; the arcade could not be told, so the session ends by itself after 180 days unused.\n" {
+		t.Errorf("logout with the arcade gone = %d %q", status, out)
+	}
+	if _, ok := w.session(); ok {
+		t.Error("the session was kept")
+	}
+}
+
+func TestASessionTheArcadeEndedIsForgotten(t *testing.T) {
+	w, f := signingIn(t)
+	w.answers("player@example.com", "123456", "kyro")
+	w.run("login")
+	clear(f.tokens)
+	if status, _, errs := w.run("whoami"); status != 1 || errs != "The session ended, so no one is signed in now. tty1 login signs you in.\n" {
+		t.Errorf("whoami of an ended session = %d %q", status, errs)
+	}
+	if _, ok := w.session(); ok {
+		t.Error("the ended session was kept")
+	}
+}
+
+func TestAccountDeleteWantsTheHandleTyped(t *testing.T) {
+	w, f := signingIn(t)
+	w.answers("player@example.com", "123456", "kyro")
+	w.run("login")
+
+	w.answers("kyr")
+	status, out, errs := w.run("account", "delete")
+	if status != 1 || out != "This deletes the account kyro at once, with every session of it.\nType kyro to go on: " || errs != "Nothing was deleted.\n" {
+		t.Errorf("account delete, the handle mistyped = %d %q %q", status, out, errs)
+	}
+	if _, ok := f.accounts["player@example.com"]; !ok {
+		t.Fatal("the account was deleted with the handle mistyped")
+	}
+
+	w.answers("kyro")
+	if status, out, errs := w.run("account", "delete"); status != 0 || !strings.HasSuffix(out, "The account kyro is deleted.\n") {
+		t.Errorf("account delete = %d %q %s", status, out, errs)
+	}
+	if _, ok := f.accounts["player@example.com"]; ok {
+		t.Error("the account is still at the arcade")
+	}
+	if _, ok := w.session(); ok {
+		t.Error("the session of a deleted account was kept")
+	}
+	if status, _, _ := w.run("account"); status != 2 {
+		t.Errorf("account with no delete = %d, want 2", status)
+	}
+}
+
+func TestATokenGoesOnlyToTheRelayItCameFrom(t *testing.T) {
+	w, f := signingIn(t)
+	w.answers("player@example.com", "123456", "kyro")
+	w.run("login")
+	other := newFakeArcade(t)
+	w.app.Relay = other.srv.URL
+	for _, command := range [][]string{{"whoami"}, {"logout"}, {"account", "delete"}} {
+		w.answers("kyro")
+		if status, _, errs := w.run(command...); status != 1 || !strings.Contains(errs, "Signed in as kyro at "+f.srv.URL+", not at "+other.srv.URL) {
+			t.Errorf("%v at another relay = %d %q", command, status, errs)
+		}
+	}
+	if len(other.calls) != 0 {
+		t.Errorf("the other relay was called: %v", other.calls)
+	}
+	if _, ok := w.session(); !ok {
+		t.Error("the session was lost")
+	}
+}
+
+func TestTheEdgesPageIsNoAnswer(t *testing.T) {
+	w, f := signingIn(t)
+	f.broken = true
+	w.answers("player@example.com")
+	if status, _, errs := w.run("login"); status != 1 || errs != "The arcade's sign-in is not answering; try again later.\n" {
+		t.Errorf("login with the arcade's sign-in down = %d %q", status, errs)
+	}
+}
+
+func TestCtrlCOrTheEndOfTheInputAtAQuestionStops(t *testing.T) {
+	w, _ := signingIn(t)
+	r, pw := io.Pipe()
+	t.Cleanup(func() { pw.Close() })
+	w.app.In, w.app.prompter = r, nil
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if status := w.app.Run(ctx, []string{"login"}); status != 1 || w.err.String() != "Nothing was done.\n" {
+		t.Errorf("login left with Ctrl-C = %d %q", status, w.err.String())
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Error("login did not stop at Ctrl-C")
+	}
+
+	w.app.In, w.app.prompter = strings.NewReader("player@example.com\n"), nil
+	if status, _, errs := w.run("login"); status != 1 || errs != "Nothing was done.\n" {
+		t.Errorf("login with the input ended before the code = %d %q", status, errs)
+	}
+}
+
+func TestTheArcadesWordsArePrintedAsWordsOnly(t *testing.T) {
+	w := newWorld(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		refuse(rw, 400, "email", "\x1b]0;owned\x07that is \x1b[31mnot\u202e an email")
+	}))
+	t.Cleanup(srv.Close)
+	w.app.Relay = srv.URL
+	w.answers("x")
+	if status, _, errs := w.run("login"); status != 1 || !strings.Contains(errs, "an email.") || strings.ContainsAny(errs, "\x1b\x07\u202e") {
+		t.Errorf("login = %d %q, want the words with nothing a terminal acts on", status, errs)
+	}
+}
+
+func TestAGameIsToldWhereTheSessionIs(t *testing.T) {
+	w := newWorld(t)
+	program := "#!/bin/sh\necho \"$TTY1_SESSION\"\n"
+	w.publish("tty1", "v1.0.0", rel{})
+	w.publish("rustwake", "v0.1.0", rel{archive: pack(t, entry{name: "./", kind: '5'}, entry{name: "./rustwake", body: program})})
+	if status, out, errs := w.run("install", "rustwake"); status != 0 {
+		t.Fatalf("install = %d %s%s", status, out, errs)
+	}
+	w.app.Environ = []string{"TTY1_SESSION=/somewhere/else", "HOME=/home/player"}
+	if status, out, errs := w.run("run", "rustwake"); status != 0 || out != filepath.Join(w.app.Shelf.Dir(), "session.json")+"\n" {
+		t.Errorf("run = %d %q %s, want the game told the session's path, and only that one", status, out, errs)
+	}
+}

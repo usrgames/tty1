@@ -43,6 +43,21 @@ The archive holds `tty1`, its `LICENSE`, and its manual page, `tty1.1`.
 - **The list of games is not trusted.** It says what to offer, and how old a release may be at least. Whatever it says, `tty1` installs only what the studio signed under that exact name.
 - **`tty1` replaces itself only if a release built it.** Built with `go install`, it says to update the same way.
 
+## Signing in
+
+From v0.4.0, `tty1` signs you in to the arcade, for what playing together will need: your handle in a room, and who is around.
+
+```sh
+tty1 login            # your email, then the code of six digits mailed to it
+tty1 whoami           # the handle you are signed in as
+tty1 logout           # sign out, here and at the arcade
+tty1 account delete   # delete your account at once, once you type your handle
+```
+
+The first time, `tty1 login` also asks for a handle: 3 to 16 lowercase letters and digits. Other players see the handle, never the email, and `tty1` does not keep the email.
+
+The session is kept in `session.json` in `tty1`'s folder, readable by you alone; `tty1` refuses one that others can read. A game that `tty1` runs is told where it is, in `TTY1_SESSION`, and reads it to play as you. A session ends at `tty1 logout`, with the account, or after 180 days unused.
+
 ## doctor
 
 `tty1 doctor` looks at the terminal it is running in and says what it found: whether it tells a game when a key is let go, whether it shows 24-bit colour, and how big it is, with what to change where something can be. It asks the terminal the question a game asks as it starts, draws nothing, and is done in a quarter second at most. A key pressed in that moment is lost.
@@ -59,8 +74,10 @@ It says what the page `/terminals` of usr.games says, in the page's words. A tes
 | The list of games | `https://usr.games/etc/games.json` |
 | A game's releases | `https://github.com/usrgames/NAME.6/releases`: each game's own repository is private, and its releases are published from one beside it, named for its manual page |
 | `tty1`'s own releases | `https://github.com/usrgames/tty1/releases` |
+| Your session, if you are signed in | `~/.local/share/tty1/session.json`: the relay, your handle, and the token that stands for you there, readable by you alone |
+| Where you sign in | `https://relay.usr.games` |
 
-Three variables point it elsewhere, for trying it out: `TTY1_HOME` for the folder, `TTY1_SITE` for the site, `TTY1_RELEASES` for where the release repositories are. None of them changes whose signature it accepts.
+Four variables point it elsewhere, for trying it out: `TTY1_HOME` for the folder, `TTY1_SITE` for the site, `TTY1_RELEASES` for where the release repositories are, and `TTY1_RELAY` for where to sign in, https or http to this machine. None of them changes whose signature it accepts, and a session is used only at the relay it was made at.
 
 ## What is here
 

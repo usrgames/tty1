@@ -15,7 +15,7 @@ import (
 // outside: what tty1 trusts is settled by this repository and Go's standard library alone. The
 // README says so, and this holds it.
 func TestWhatDecidesAnInstallImportsTheStandardLibraryAlone(t *testing.T) {
-	guarded := []string{"release", "unpack", "version", "fetch", "shelf"}
+	guarded := []string{"release", "unpack", "version", "fetch", "shelf", "arcade"}
 	for _, pkg := range guarded {
 		files, err := filepath.Glob(filepath.Join("internal", pkg, "*.go"))
 		if err != nil || len(files) == 0 {
