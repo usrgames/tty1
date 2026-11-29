@@ -165,7 +165,8 @@ func TestANewPlayerSignsUpAndStaysSignedIn(t *testing.T) {
 	w, f := signingIn(t)
 	w.answers("player@example.com", "123456", "kyro")
 	status, out, errs := w.run("login")
-	want := "Email: A code is on its way to player@example.com. It is good for 10 minutes.\n" +
+	want := "Signing in at " + f.srv.URL + ", which TTY1_RELAY names.\n" +
+		"Email: A code is on its way to player@example.com. It is good for 10 minutes.\n" +
 		"Code: Pick a handle, the name other players see: 3 to 16 lowercase letters and digits.\n" +
 		"Handle: Signed in as kyro.\n"
 	if status != 0 || out != want {
@@ -339,6 +340,46 @@ func TestATokenGoesOnlyToTheRelayItCameFrom(t *testing.T) {
 	}
 	if _, ok := w.session(); !ok {
 		t.Error("the session was lost")
+	}
+}
+
+func TestOnlyTheWayBackToTheArcadeIsAdvised(t *testing.T) {
+	w, f := signingIn(t)
+	at := func(relay string) {
+		t.Helper()
+		if err := arcade.Save(w.app.Shelf.Session(), arcade.Session{Relay: relay, Handle: "kyro", Token: strings.Repeat("a", 43)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at(arcade.Relay)
+	if _, _, errs := w.run("whoami"); !strings.Contains(errs, "Unset TTY1_RELAY to use that session.") {
+		t.Errorf("signed in at the arcade, pointed elsewhere: %q", errs)
+	}
+	// A relay named in the file is never advised: someone else may have put it there.
+	at("https://relay.example.com")
+	w.app.Relay = arcade.Relay
+	if _, _, errs := w.run("whoami"); strings.Contains(errs, "TTY1_RELAY") || !strings.Contains(errs, "remove "+w.app.Shelf.Session()) {
+		t.Errorf("signed in at another relay: %q, want it to say where the session is, and no advice to go there", errs)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("the arcade was called: %v", f.calls)
+	}
+}
+
+func TestASessionThatCannotBeKeptIsEndedAtTheArcade(t *testing.T) {
+	w, f := signingIn(t)
+	dir := w.app.Shelf.Dir()
+	if err := os.MkdirAll(dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(dir, 0o500)
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	w.answers("player@example.com", "123456", "kyro")
+	if status, _, errs := w.run("login"); status != 1 || !strings.HasPrefix(errs, "The session could not be kept, so tty1 signed out again") {
+		t.Errorf("login with the folder unwritable = %d %q", status, errs)
+	}
+	if len(f.tokens) != 0 {
+		t.Errorf("%d sessions left at the arcade that nothing here remembers", len(f.tokens))
 	}
 }
 

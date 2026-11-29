@@ -78,7 +78,12 @@ func (a *App) signedIn() (arcade.Session, bool, error) {
 		return s, ok, err
 	}
 	if s.Relay != a.Relay {
-		return s, ok, fmt.Errorf("Signed in as %s at %s, not at %s. Point TTY1_RELAY at %s to use that session", s.Handle, s.Relay, a.Relay, s.Relay)
+		// Only the way back to the arcade itself is advised: a relay named in the file may be
+		// one that someone else put there.
+		if s.Relay == arcade.Relay {
+			return s, ok, fmt.Errorf("Signed in as %s at %s, not at %s, which TTY1_RELAY names. Unset TTY1_RELAY to use that session.", s.Handle, s.Relay, a.Relay)
+		}
+		return s, ok, fmt.Errorf("Signed in as %s at %s, not at %s. A session is used only where it was made; remove %s to sign in here.", s.Handle, s.Relay, a.Relay, a.Shelf.Session())
 	}
 	return s, ok, nil
 }
@@ -93,6 +98,10 @@ func (a *App) login(ctx context.Context) error {
 		return fmt.Errorf("Signed in as %s already. tty1 logout first to sign in as someone else.", s.Handle)
 	}
 	c := a.client(a.Relay)
+	if a.Relay != arcade.Relay {
+		// The email and the code go wherever TTY1_RELAY says, which a player should see.
+		fmt.Fprintf(a.Out, "Signing in at %s, which TTY1_RELAY names.\n", a.Relay)
+	}
 
 	email, err := a.ask(ctx, "Email:")
 	if err != nil {
@@ -154,7 +163,9 @@ func (a *App) login(ctx context.Context) error {
 	}
 
 	if err := arcade.Save(a.Shelf.Session(), arcade.Session{Relay: a.Relay, Handle: signed.Handle, Token: signed.Token}); err != nil {
-		return fmt.Errorf("Signed in as %s, but the session could not be kept, so tty1 will not remember it: %w", signed.Handle, err)
+		// A session nothing here remembers could never be ended from here: it is ended now.
+		c.Logout(ctx, signed.Token)
+		return fmt.Errorf("The session could not be kept, so tty1 signed out again: %w", err)
 	}
 	fmt.Fprintf(a.Out, "Signed in as %s.\n", signed.Handle)
 	return nil
