@@ -11,6 +11,8 @@ tty1 doctor             # say what this terminal can do
 tty1 man rustwake       # a game's manual page, or tty1's own with no name
 ```
 
+A game with no release yet is listed as having none.
+
 ## Install
 
 **In one line.** The installer checks the studio's signature on tty1's newest release before it keeps anything, and puts `tty1` in `~/.local/bin`:
@@ -32,14 +34,13 @@ The archive holds `tty1`, its `LICENSE`, and its manual page, `tty1.1`.
 
 **From the source.** `go build` in a clone of this repository.
 
-
 ## What it does, and what it will not do
 
 - **Nothing is unpacked before it is checked.** A release's manifest has to carry the studio's signature. The archive is downloaded to its end and held to the size and the SHA-256 the manifest gives. Only then is it unpacked.
 - **An archive is unpacked strictly.** Plain files with plain names, and nothing else: a path, a link, a device, or more than a release can hold stops it.
 - **A game is put in place whole.** It is unpacked beside where it will live and moved in with one step. If anything fails, the game that was there is as it was.
-- **It does not go back.** A "newest" release that is older than the one installed is refused, since that is what a release put back by someone else looks like.
-- **The list of games is not trusted.** It says what to offer. Whatever name it is given, `tty1` installs only what the studio signed under that exact name.
+- **It does not go back.** A "newest" release that is older than the one installed is refused, since that is what a release put back by someone else looks like. So is one older than the release the site's list of games names, on a first install as on an update. If the list cannot be read, the install goes ahead and says it could not check.
+- **The list of games is not trusted.** It says what to offer, and how old a release may be at least. Whatever it says, `tty1` installs only what the studio signed under that exact name.
 - **`tty1` replaces itself only if a release built it.** Built with `go install`, it says to update the same way.
 
 ## doctor
@@ -56,9 +57,10 @@ It says what the page `/terminals` of usr.games says, in the page's words. A tes
 |---|---|
 | Installed games | `~/.local/share/tty1/games/NAME/`, or under `$XDG_DATA_HOME`. Each holds what the archive held and the manifest that vouched for it. Nothing is put on your `PATH`; removing the folder removes everything `tty1` installed. |
 | The list of games | `https://usr.games/etc/games.json` |
-| A game's releases | `https://github.com/usrgames/NAME/releases` |
+| A game's releases | `https://github.com/usrgames/NAME.6/releases`: each game's own repository is private, and its releases are published from one beside it, named for its manual page |
+| `tty1`'s own releases | `https://github.com/usrgames/tty1/releases` |
 
-Three variables point it elsewhere, for trying it out: `TTY1_HOME` for the folder, `TTY1_SITE` for the site, `TTY1_RELEASES` for where releases are. None of them changes whose signature it accepts.
+Three variables point it elsewhere, for trying it out: `TTY1_HOME` for the folder, `TTY1_SITE` for the site, `TTY1_RELEASES` for where the release repositories are. None of them changes whose signature it accepts.
 
 ## What is here
 
@@ -86,7 +88,7 @@ A release holds `manifest.json`, which names every file with its size and SHA-25
 - it was made with a certificate, and the built-in root signed that certificate;
 - the certificate is for the studio's releases, is in date by this machine's clock, and carries no condition `tty1` does not understand;
 - the signature matches the manifest, to the byte;
-- the manifest is the one asked for: this program, and a version no older than the one installed.
+- the manifest is the one asked for: this program, and a version no older than the one installed, nor than the one the list of games names.
 
 Then a file is accepted only if the manifest names it, and it has the size and the SHA-256 the manifest gives.
 

@@ -156,7 +156,11 @@ func (w *world) publish(name, version string, r rel) {
 	file := name + "_" + r.os + "_amd64.tar.gz"
 	manifest := []byte(fmt.Sprintf(`{"schema": %d, "name": %q, "version": %q, "files": [{"name": %q, "size": %d, "sha256": %q, "os": %q, "arch": "amd64"}]}`,
 		r.schema, r.manifestName, version, file, len(r.archive), hex.EncodeToString(sum[:]), r.os))
-	base := "/usrgames/" + name + "/releases/"
+	repo := name + ".6"
+	if name == "tty1" {
+		repo = name
+	}
+	base := "/usrgames/" + repo + "/releases/"
 	w.files[base+"latest/download/manifest.json"] = manifest
 	w.files[base+"latest/download/manifest.json.sig"] = r.signer.Sign(manifest)
 	w.files[base+"download/"+version+"/"+file] = r.served
@@ -173,6 +177,7 @@ func (w *world) clean() {
 
 func TestAGameIsBroughtHomeStartedAndKeptCurrent(t *testing.T) {
 	w := newWorld(t)
+	w.publish("tty1", "v1.0.0", rel{}) // tty1's own release, the one it runs, as GitHub always has
 	w.publish("rustwake", "v0.1.0", rel{})
 
 	if status, out, errs := w.run("ls"); status != 0 || !strings.Contains(out, "rustwake(6)") || !strings.Contains(out, "not installed, v0.1.0 is out") || !strings.Contains(out, "breakshot(6)") || !strings.Contains(out, "no release yet") {
@@ -246,7 +251,7 @@ func TestAnInstallStopsBeforeAnythingIsPutInPlace(t *testing.T) {
 		}, "not what the release names"},
 		{"a release whose archive is missing", func(w *world) {
 			w.publish("rustwake", "v0.2.0", rel{})
-			delete(w.files, "/usrgames/rustwake/releases/download/v0.2.0/rustwake_linux_amd64.tar.gz")
+			delete(w.files, "/usrgames/rustwake.6/releases/download/v0.2.0/rustwake_linux_amd64.tar.gz")
 		}, "does not hold it"},
 		{"a signed archive that reaches out of its folder", func(w *world) {
 			w.publish("rustwake", "v0.2.0", rel{archive: pack(w.t, entry{name: "rustwake", body: "x"}, entry{name: "../escaped", body: "x"})})
@@ -283,6 +288,68 @@ func TestAnInstallStopsBeforeAnythingIsPutInPlace(t *testing.T) {
 	}
 }
 
+// listAt makes the site list one game, at the release it names.
+func (w *world) listAt(name, version string) {
+	w.files["/etc/games.json"] = []byte(fmt.Sprintf(`{"schema": 1, "games": [{"name": %q, "players": "1p", "blurb": "A game.", "version": %q}]}`, name, version))
+}
+
+func TestNoReleaseOlderThanTheListIsTaken(t *testing.T) {
+	w := newWorld(t)
+	w.publish("rustwake", "v0.1.0", rel{})
+	w.listAt("rustwake", "v0.2.0")
+	if status, _, errs := w.run("install", "rustwake"); status != 1 || !strings.Contains(errs, "older than the v0.2.0 the list of games names") {
+		t.Errorf("wanted a first install of a release older than the list refused, got %d: %s", status, errs)
+	}
+	if v, ok := w.app.Shelf.Version("rustwake"); ok {
+		t.Errorf("wanted nothing installed, got %s", v)
+	}
+
+	for _, listed := range []string{"v0.1.0", "v0.0.9"} {
+		w := newWorld(t)
+		w.publish("rustwake", "v0.1.0", rel{})
+		w.listAt("rustwake", listed)
+		if status, _, errs := w.run("install", "rustwake"); status != 0 || errs != "" {
+			t.Errorf("listed at %s: wanted v0.1.0 installed without a word, got %d: %s", listed, status, errs)
+		}
+	}
+
+	// Newer than what is installed is not enough: an update below the list is refused too.
+	w = newWorld(t)
+	w.publish("rustwake", "v0.1.0", rel{})
+	if status, _, errs := w.run("install", "rustwake"); status != 0 {
+		t.Fatalf("the first install: %s", errs)
+	}
+	w.publish("rustwake", "v0.2.0", rel{})
+	w.listAt("rustwake", "v0.3.0")
+	if status, _, errs := w.run("update", "rustwake"); status != 1 || !strings.Contains(errs, "older than the v0.3.0") {
+		t.Errorf("wanted an update below the list refused, got %d: %s", status, errs)
+	}
+	if v, _ := w.app.Shelf.Version("rustwake"); v != "v0.1.0" {
+		t.Errorf("wanted v0.1.0 still installed, got %q", v)
+	}
+
+	// A list that does not name the game, or names no version of it, is as no floor.
+	for _, list := range []func(w *world){
+		func(w *world) { w.listAt("breakshot", "v9.0.0") },
+		func(w *world) { w.listAt("rustwake", "") },
+	} {
+		w := newWorld(t)
+		w.publish("rustwake", "v0.1.0", rel{})
+		list(w)
+		if status, _, errs := w.run("install", "rustwake"); status != 0 || errs != "" {
+			t.Errorf("wanted v0.1.0 installed without a word, got %d: %s", status, errs)
+		}
+	}
+
+	// Without the list the install goes ahead, since the signature still holds, and says so.
+	w = newWorld(t)
+	w.publish("rustwake", "v0.1.0", rel{})
+	delete(w.files, "/etc/games.json")
+	if status, _, errs := w.run("install", "rustwake"); status != 0 || !strings.Contains(errs, "could not check that rustwake v0.1.0 is the newest release") {
+		t.Errorf("wanted v0.1.0 installed, with a word that it could not be checked, got %d: %s", status, errs)
+	}
+}
+
 func TestWhatCannotBeAGameIsNotAskedFor(t *testing.T) {
 	w := newWorld(t)
 	asked := 0
@@ -316,6 +383,7 @@ func TestWhatCannotBeAGameIsNotAskedFor(t *testing.T) {
 // Keeping a game current is not bringing it home: a game that is not installed is left alone.
 func TestUpdateDoesNotInstall(t *testing.T) {
 	w := newWorld(t)
+	w.publish("tty1", "v1.0.0", rel{}) // tty1's own release, the one it runs, as GitHub always has
 	w.publish("rustwake", "v0.1.0", rel{})
 	if status, _, errs := w.run("update", "rustwake"); status != 1 || !strings.Contains(errs, "tty1 install rustwake") {
 		t.Errorf("update of a game not installed: wanted to be told how to install it, got %d: %s", status, errs)
@@ -394,8 +462,9 @@ func TestTty1ReplacesItselfWholeOrNotAtAll(t *testing.T) {
 	}
 
 	w := newWorld(t)
-	if status, out, errs := w.run("update"); status != 0 || read(w) != "the tty1 that is running" {
-		t.Errorf("with no release of tty1: wanted it left alone, got %d: %s%s", status, out, errs)
+	// A tty1 from a release knows there is one, so an answer of none is said to be wrong.
+	if status, out, errs := w.run("update"); status != 1 || !strings.Contains(errs, "has no release, though this one came from a release") || read(w) != "the tty1 that is running" {
+		t.Errorf("with no release of tty1: wanted it left alone and the answer called wrong, got %d: %s%s", status, out, errs)
 	}
 	newer(w, "v1.0.0", rel{})
 	if status, out, _ := w.run("update"); status != 0 || !strings.Contains(out, "tty1 v1.0.0 is current") || read(w) != "the tty1 that is running" {

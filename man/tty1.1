@@ -90,7 +90,9 @@ The one key
 .B tty1
 trusts is built into it.
 .IP 2. 4
-The release must not be older than the one installed.
+The release must not be older than the one installed,
+nor than the one the list of games names.
+If the list cannot be read, the install goes ahead and says so.
 .IP 3. 4
 The archive for this machine is downloaded to its end and has to have the
 size and the SHA-256 the manifest gives.
@@ -101,7 +103,7 @@ else.
 The game is unpacked beside where it will live and moved into place whole.
 .PP
 The list of games is not trusted.
-It says what to offer.
+It says what to offer, and how old a release may be at least.
 Whatever name it is given,
 .B tty1
 installs only what the studio signed under that exact name.
@@ -149,7 +151,12 @@ The folder to keep everything in, instead of the one above.
 Where the list of games is asked for, instead of https://usr.games.
 .TP
 .B TTY1_RELEASES
-Where releases are asked for, instead of https://github.com/usrgames.
+Where the release repositories are asked for, instead of
+https://github.com/usrgames.
+A game's releases are in its repository named
+.IR NAME .6
+there, and tty1's own in
+.IR tty1 .
 .TP
 .B XDG_DATA_HOME
 Where programs keep their data, if not in

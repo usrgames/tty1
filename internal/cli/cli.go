@@ -248,6 +248,24 @@ func (a *App) state(ctx context.Context, name string) string {
 	return have
 }
 
+// listed returns the release the site's list of games names for a game, if it names one. tty1
+// takes nothing older; the list cannot make it take anything the studio did not sign.
+func (a *App) listed(ctx context.Context, name string) (version.V, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	games, err := a.Net.Games(ctx)
+	if err != nil {
+		return version.V{}, false, err
+	}
+	for _, g := range games {
+		if g.Name == name {
+			v, err := version.Parse(g.Version)
+			return v, err == nil, nil
+		}
+	}
+	return version.V{}, false, nil
+}
+
 // install brings a game's newest release home. With mustHave it is an update: a game that is
 // not installed is not brought home by being asked to be kept current.
 func (a *App) install(ctx context.Context, name string, mustHave bool) error {
@@ -267,6 +285,14 @@ func (a *App) install(ctx context.Context, name string, mustHave bool) error {
 	}
 	if err != nil {
 		return err
+	}
+	// The release repository says which release is newest; the site's list says too, so that an
+	// older release put in its place is refused on a first install as on an update.
+	switch floor, ok, err := a.listed(ctx, name); {
+	case err != nil:
+		fmt.Fprintf(a.Err, "tty1 could not read the list of games, so it could not check that %s %s is the newest release: %v\n", name, newest, err)
+	case ok && newest.Compare(floor) < 0:
+		return fmt.Errorf("the newest release of %s is %s, older than the %s the list of games names: tty1 does not go back, and left it as it is", name, newest, floor)
 	}
 	if installed {
 		old, err := version.Parse(have)
@@ -379,8 +405,9 @@ func (a *App) updateSelf(ctx context.Context) error {
 		return fmt.Errorf("tty1 cannot tell its own version, %q, so it will not replace itself", a.Version)
 	}
 	m, newest, _, err := a.newest(ctx, "tty1")
+	// This tty1 came from a release, so an answer of no release at all is the answer that is wrong.
 	if errors.Is(err, fetch.ErrNoRelease) {
-		return nil
+		return fmt.Errorf("GitHub answered that tty1 has no release, though this one came from a release: tty1 left itself as it is, so try again later")
 	}
 	if err != nil {
 		return err
