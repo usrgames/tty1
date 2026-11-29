@@ -42,8 +42,7 @@ func (s Shelf) Dir() string { return s.dir }
 
 func (s Shelf) game(name string) string { return filepath.Join(s.dir, "games", name) }
 
-// Session returns the file a signed-in player's session is kept in. tty1 hands its path to every
-// game it runs, as TTY1_SESSION.
+// Session returns the file a signed-in player's session is kept in.
 func (s Shelf) Session() string { return filepath.Join(s.dir, "session.json") }
 
 // Version returns the version of the game that is installed, as the manifest it was installed
