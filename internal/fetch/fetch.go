@@ -46,11 +46,12 @@ type Client struct {
 	HTTP     *http.Client // nil means one that follows a redirect only to https
 }
 
-// Game is one line of the site's list.
+// Game is one line of the site's list. Version is the release the site pins, if it names one.
 type Game struct {
 	Name    string `json:"name"`
 	Players string `json:"players"`
 	Blurb   string `json:"blurb"`
+	Version string `json:"version"`
 }
 
 // get asks for one address and returns the answer's body, which is the caller's to close.

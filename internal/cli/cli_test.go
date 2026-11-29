@@ -288,6 +288,68 @@ func TestAnInstallStopsBeforeAnythingIsPutInPlace(t *testing.T) {
 	}
 }
 
+// listAt makes the site list one game, at the release it names.
+func (w *world) listAt(name, version string) {
+	w.files["/etc/games.json"] = []byte(fmt.Sprintf(`{"schema": 1, "games": [{"name": %q, "players": "1p", "blurb": "A game.", "version": %q}]}`, name, version))
+}
+
+func TestNoReleaseOlderThanTheListIsTaken(t *testing.T) {
+	w := newWorld(t)
+	w.publish("rustwake", "v0.1.0", rel{})
+	w.listAt("rustwake", "v0.2.0")
+	if status, _, errs := w.run("install", "rustwake"); status != 1 || !strings.Contains(errs, "older than the v0.2.0 the list of games names") {
+		t.Errorf("wanted a first install of a release older than the list refused, got %d: %s", status, errs)
+	}
+	if v, ok := w.app.Shelf.Version("rustwake"); ok {
+		t.Errorf("wanted nothing installed, got %s", v)
+	}
+
+	for _, listed := range []string{"v0.1.0", "v0.0.9"} {
+		w := newWorld(t)
+		w.publish("rustwake", "v0.1.0", rel{})
+		w.listAt("rustwake", listed)
+		if status, _, errs := w.run("install", "rustwake"); status != 0 || errs != "" {
+			t.Errorf("listed at %s: wanted v0.1.0 installed without a word, got %d: %s", listed, status, errs)
+		}
+	}
+
+	// Newer than what is installed is not enough: an update below the list is refused too.
+	w = newWorld(t)
+	w.publish("rustwake", "v0.1.0", rel{})
+	if status, _, errs := w.run("install", "rustwake"); status != 0 {
+		t.Fatalf("the first install: %s", errs)
+	}
+	w.publish("rustwake", "v0.2.0", rel{})
+	w.listAt("rustwake", "v0.3.0")
+	if status, _, errs := w.run("update", "rustwake"); status != 1 || !strings.Contains(errs, "older than the v0.3.0") {
+		t.Errorf("wanted an update below the list refused, got %d: %s", status, errs)
+	}
+	if v, _ := w.app.Shelf.Version("rustwake"); v != "v0.1.0" {
+		t.Errorf("wanted v0.1.0 still installed, got %q", v)
+	}
+
+	// A list that does not name the game, or names no version of it, is as no floor.
+	for _, list := range []func(w *world){
+		func(w *world) { w.listAt("breakshot", "v9.0.0") },
+		func(w *world) { w.listAt("rustwake", "") },
+	} {
+		w := newWorld(t)
+		w.publish("rustwake", "v0.1.0", rel{})
+		list(w)
+		if status, _, errs := w.run("install", "rustwake"); status != 0 || errs != "" {
+			t.Errorf("wanted v0.1.0 installed without a word, got %d: %s", status, errs)
+		}
+	}
+
+	// Without the list the install goes ahead, since the signature still holds, and says so.
+	w = newWorld(t)
+	w.publish("rustwake", "v0.1.0", rel{})
+	delete(w.files, "/etc/games.json")
+	if status, _, errs := w.run("install", "rustwake"); status != 0 || !strings.Contains(errs, "could not check that rustwake v0.1.0 is the newest release") {
+		t.Errorf("wanted v0.1.0 installed, with a word that it could not be checked, got %d: %s", status, errs)
+	}
+}
+
 func TestWhatCannotBeAGameIsNotAskedFor(t *testing.T) {
 	w := newWorld(t)
 	asked := 0
