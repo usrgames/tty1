@@ -59,7 +59,7 @@ func TestThePageNamesEveryCommandTheHelpNames(t *testing.T) {
 	}
 	for _, want := range []string{
 		".SH FILES", "~/.local/share/tty1/games/", "~/.local/share/tty1/staging/", "~/.local/share/tty1/man/tty1.1", "~/.local/share/tty1/session.json",
-		".SH ENVIRONMENT", ".B TTY1_HOME", ".B TTY1_SITE", ".B TTY1_RELEASES", ".B TTY1_RELAY", ".B XDG_DATA_HOME",
+		".SH ENVIRONMENT", ".B TTY1_HOME", ".B TTY1_SITE", ".B TTY1_RELEASES", ".B TTY1_RELAY", ".B TTY1_PLAY", ".B XDG_DATA_HOME",
 		".SH EXIT STATUS", ".B 0\n", ".B 1\n", ".B 2\n",
 	} {
 		if !strings.Contains(page, want) {

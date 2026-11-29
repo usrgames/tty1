@@ -63,7 +63,28 @@ var (
 	handleShape = regexp.MustCompile(`^[a-z0-9]{3,16}$`)
 	// A token and a ticket are 32 random bytes in unpadded base64url: 43 letters.
 	secretShape = regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`)
+	// A token for playing is its version, 40 bytes and a MAC of 32, in unpadded base64url.
+	playShape = regexp.MustCompile(`^p1\.[A-Za-z0-9_-]{54}\.[A-Za-z0-9_-]{43}$`)
 )
+
+// Play is a token for playing: what a game is handed in place of the session's token, which
+// opens the arcade's lobby as the player and does nothing else.
+type Play struct {
+	Token  string `json:"token"`
+	Handle string `json:"handle"`
+}
+
+// Play asks for a token for playing, for the session of token.
+func (c Client) Play(ctx context.Context, token string) (Play, error) {
+	var p Play
+	if err := c.call(ctx, http.MethodPost, "/v2/play", token, nil, &p); err != nil {
+		return Play{}, err
+	}
+	if !playShape.MatchString(p.Token) || !Handle(p.Handle) {
+		return Play{}, ErrNotAnswering
+	}
+	return p, nil
+}
 
 // Handle reports whether h has the shape the arcade gives a handle. The arcade also keeps a few
 // names for itself, and says so when one is asked for.

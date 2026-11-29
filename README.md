@@ -58,6 +58,8 @@ The first time, `tty1 login` also asks for a handle: 3 to 16 lowercase letters a
 
 The session is kept in `session.json` in `tty1`'s folder, written so that only you can read it; `tty1` refuses one that is not yours, or whose mode lets others read it. A session ends at `tty1 logout`, with the account, or after 180 days unused.
 
+A game never gets the session. Signed in, `tty1 run` asks the arcade for a token for playing, for 5 seconds at most, and gives the game `TTY1_PLAY` and `TTY1_RELAY`: the token opens the arcade's lobby as you and nothing else, and ends after 12 hours or when you sign out. Without one, the game plays as a guest, and a line says why.
+
 ## doctor
 
 `tty1 doctor` looks at the terminal it is running in and says what it found: whether it tells a game when a key is let go, whether it shows 24-bit colour, and how big it is, with what to change where something can be. It asks the terminal the question a game asks as it starts, draws nothing, and is done in a quarter second at most. A key pressed in that moment is lost.
