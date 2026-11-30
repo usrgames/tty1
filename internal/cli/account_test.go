@@ -592,7 +592,7 @@ func TestWhoListsThePlayersInAndHidesOnAsking(t *testing.T) {
 
 func TestAProfileSaysWhatThePlayerShares(t *testing.T) {
 	w, f := signedInAs(t, "kyro")
-	if status, out, _ := w.run("profile", "kyro"); status != 0 || out != "kyro\nSince 2026-11-29\nTickets: 0\nNo games played yet.\n" {
+	if status, out, _ := w.run("profile", "kyro"); status != 0 || out != "kyro\nSince 2026-11-29\nTickets: 0\nNo matches played yet.\n" {
 		t.Errorf("profile with no games or plan = %d %q", status, out)
 	}
 	f.played = []map[string]any{{"game": "breakshot", "matches": 3}, {"game": "rustwake", "matches": 1}}
@@ -634,7 +634,7 @@ func TestYourOwnProfileAloneShowsYourTickets(t *testing.T) {
 	f.balance["player@example.com"] = 17
 	f.accounts["other@example.com"] = "ana"
 	f.mu.Unlock()
-	if status, out, _ := w.run("profile"); status != 0 || out != "kyro\nSince 2026-11-29\nTickets: 17\nNo games played yet.\n" {
+	if status, out, _ := w.run("profile"); status != 0 || out != "kyro\nSince 2026-11-29\nTickets: 17\nNo matches played yet.\n" {
 		t.Errorf("profile of your own = %d %q", status, out)
 	}
 	if status, out, _ := w.run("profile", "ana"); status != 0 || strings.Contains(out, "Tickets") {
@@ -666,6 +666,13 @@ func TestScoresPrintsTodaysBoardAndYourPlace(t *testing.T) {
 	want = "breakshot today, 2026-11-30 (UTC)\nRANK  HANDLE            SCORE\n   1  averylonghandle1      9\n  14  kyro                125  you\n"
 	if status, out, _ := w.run("scores", "breakshot"); status != 0 || out != want {
 		t.Errorf("scores with your place under the best = %d %q, want %q", status, out, want)
+	}
+	f.mu.Lock()
+	f.board = map[string]any{"day": "2026-11-30", "board": []any{place(1, "ana", 9), place(2, "bob", 10)}, "you": place(2, "kyro", 10)}
+	f.mu.Unlock()
+	want = "breakshot today, 2026-11-30 (UTC)\nRANK  HANDLE  SCORE\n   1  ana         9\n   2  bob        10\n   2  kyro       10  you\n"
+	if status, out, _ := w.run("scores", "breakshot"); status != 0 || out != want {
+		t.Errorf("scores with another of your rank = %d %q, want %q: your row by the whole of it", status, out, want)
 	}
 	if status, _, errs := w.run("scores", "rustwake"); status != 1 || errs != "The arcade keeps no scores of that game.\n" {
 		t.Errorf("scores of rustwake = %d %q", status, errs)
