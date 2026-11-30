@@ -36,6 +36,14 @@ tty1 \- the usr.games launcher
 .B tty1 scores
 .I game
 .br
+.B tty1 prizes
+.br
+.B tty1 redeem
+.I kind name
+.br
+.B tty1 use
+.I kind name
+.br
 .B tty1 plan
 .RI [ text ]
 .br
@@ -116,6 +124,7 @@ you have typed your handle to be sure.
 .BR "tty1 who " [ \-\-hide | \-\-show ]
 Lists the players in the arcade now, signed in, and the game each is in: in
 its lobby, or playing.
+A player's mark, if they use one, is beside their handle.
 With
 .BR \-\-hide ,
 you are left off it;
@@ -123,8 +132,9 @@ you are left off it;
 puts you back.
 .TP
 .BR "tty1 profile " [\fIhandle\fR]
-Shows a player's profile: the handle, the day they joined, the games they
-have played, and their plan.
+Shows a player's profile: the handle, with the mark they use beside it and
+the title they use under it, the day they joined, the games they have played,
+and their plan.
 With no handle it shows your own, which alone shows your tickets: the
 arcade gives them for a day's best clear of a daily rack, and shows them to
 no one else.
@@ -132,7 +142,33 @@ no one else.
 .BI "tty1 scores " game
 Shows today's board of a game: the ten best, by rank, handle and score, and
 your own place, marked, under them if it is not among them.
+A player's mark, if they use one, is beside their handle.
 Today is the day in UTC.
+.TP
+.B tty1 prizes
+Shows the arcade's prize counter: your tickets, then every prize by kind,
+with its price in tickets, and which are yours and in use.
+A prize is a look and nothing more: a mark beside your handle, a title on
+your profile, or a felt or a cue for a game's table.
+Nothing at the counter changes a score.
+.TP
+.BI "tty1 redeem " "kind name"
+Trades tickets for a prize, as in
+.BR "tty1 redeem felt blue" .
+It says what the prize costs and what you have, and goes on once you type
+.BR yes :
+a prize cannot be traded back.
+.TP
+.BI "tty1 use " "kind name"
+Uses a prize of yours in place of what you used of its kind, or goes back to
+the kind's default, as in
+.B tty1 use felt green
+and
+.BR "tty1 use mark none" .
+A mark and a title show to signed-in players wherever your handle does.
+A felt and a cue are drawn by the game, from the next time
+.B tty1 run
+starts it.
 .TP
 .BR "tty1 plan " [\fItext\fR]
 Sets your plan, the line other players see on your profile: 80 characters
@@ -252,6 +288,17 @@ naming where it is good.
 It opens the arcade's lobby as you and does nothing else, and ends after 12
 hours or when you sign out.
 Neither is passed on as
+.B tty1
+was given it.
+.TP
+.B TTY1_USES
+Not read by
+.BR tty1 :
+given to a game it runs for a signed-in player, as what the player uses of
+each kind of prize, such as
+.BR cue=maple,felt=blue,mark=none,title=none .
+A game draws what it knows of them, and its own for the rest.
+It is not passed on as
 .B tty1
 was given it.
 .TP

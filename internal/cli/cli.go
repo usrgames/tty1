@@ -19,6 +19,7 @@ import (
 
 	"glonk.dev/engine"
 
+	"usr.games/tty1/internal/arcade"
 	"usr.games/tty1/internal/fetch"
 	"usr.games/tty1/internal/release"
 	"usr.games/tty1/internal/shelf"
@@ -82,6 +83,9 @@ const usage = `tty1 is the usr.games launcher: it brings the games home, keeps t
   tty1 who                who is in the arcade now; --hide keeps you off it
   tty1 profile [HANDLE]   show a player's profile, or yours with your tickets
   tty1 scores GAME        today's best of a game, and your place
+  tty1 prizes             the prize counter, and your tickets
+  tty1 redeem KIND NAME   trade tickets for a prize
+  tty1 use KIND NAME      use a prize of yours, or the kind's default
   tty1 plan [TEXT]        show or set your plan, one line others see
   tty1 help               show this
   tty1 --version          say which tty1 this is
@@ -154,6 +158,18 @@ func (a *App) Run(ctx context.Context, args []string) int {
 			return a.misuse("tty1 scores takes one game, as in: tty1 scores breakshot")
 		}
 		return a.status(a.scores(ctx, rest[0]))
+	case "prizes":
+		if len(rest) != 0 {
+			return a.misuse("tty1 prizes takes nothing after it")
+		}
+		return a.status(a.prizes(ctx))
+	case "redeem", "use":
+		// A name of two words is one prize: night owl is night-owl.
+		if len(rest) < 2 || !arcade.Named(rest[0], strings.Join(rest[1:], "-")) {
+			return a.misuse("tty1 " + cmd + " takes a kind and a name, as in: tty1 " + cmd + " felt blue. tty1 prizes lists them")
+		}
+		do := map[string]func(context.Context, string, string) error{"redeem": a.redeem, "use": a.use}[cmd]
+		return a.status(do(ctx, rest[0], strings.Join(rest[1:], "-")))
 	case "plan":
 		if len(rest) > 1 {
 			return a.misuse(`tty1 plan takes one line, in quotes, as in: tty1 plan "practising the break"`)
@@ -509,15 +525,19 @@ func (a *App) run(ctx context.Context, name string, args []string) int {
 	if !ok {
 		return a.status(fmt.Errorf("%s is not installed. Bring it home with: tty1 install %s", name, name))
 	}
-	// A game is given a token for playing only as tty1 just had it, never one it inherited.
+	// A game is given a token for playing, and what its player uses, only as tty1 just had
+	// them, never as it inherited them.
 	var env []string
 	for _, kv := range a.Environ {
-		if !strings.HasPrefix(kv, "TTY1_PLAY=") && !strings.HasPrefix(kv, "TTY1_RELAY=") {
+		if !strings.HasPrefix(kv, "TTY1_PLAY=") && !strings.HasPrefix(kv, "TTY1_RELAY=") && !strings.HasPrefix(kv, "TTY1_USES=") {
 			env = append(env, kv)
 		}
 	}
-	if play, relay := a.playing(ctx, name); play != "" {
+	if play, relay, uses := a.playing(ctx, name); play != "" {
 		env = append(env, "TTY1_PLAY="+play, "TTY1_RELAY="+relay)
+		if uses != "" {
+			env = append(env, "TTY1_USES="+uses)
+		}
 	}
 	if err := a.Exec(program, append([]string{name}, args...), env); err != nil {
 		return a.status(fmt.Errorf("%s could not be started: %w", name, err))
