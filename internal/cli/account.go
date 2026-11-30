@@ -272,7 +272,8 @@ func (a *App) profile(ctx context.Context, handle string) error {
 		fmt.Fprintln(a.Out, "Tickets:", *p.Tickets)
 	}
 	if len(p.Games) == 0 {
-		fmt.Fprintln(a.Out, "No games played yet.")
+		// It counts matches alone, which a score of a daily rack is not.
+		fmt.Fprintln(a.Out, "No matches played yet.")
 	}
 	for _, g := range p.Games {
 		matches := "matches"
@@ -302,7 +303,8 @@ func (a *App) scores(ctx context.Context, game string) error {
 		fmt.Fprintf(a.Out, "No scores of %s yet today (%s, UTC).\n", game, b.Day)
 		return nil
 	}
-	mine := func(p arcade.Placing) bool { return b.You != nil && p.Rank == b.You.Rank }
+	// The player's row is theirs by rank, handle and score, not by rank alone (the review of M3).
+	mine := func(p arcade.Placing) bool { return b.You != nil && p == *b.You }
 	rows := b.Board
 	if b.You != nil && !slices.ContainsFunc(rows, mine) {
 		rows = append(rows, *b.You)
