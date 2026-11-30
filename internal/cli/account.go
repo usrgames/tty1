@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -248,11 +249,15 @@ func (a *App) who(ctx context.Context, flag string) error {
 	return w.Flush()
 }
 
-// profile prints a player's profile.
+// profile prints a player's profile, or with no handle the player's own, which alone shows their
+// tickets.
 func (a *App) profile(ctx context.Context, handle string) error {
 	s, err := a.mine()
 	if err != nil {
 		return err
+	}
+	if handle == "" {
+		handle = s.Handle
 	}
 	if !arcade.Handle(handle) {
 		return errors.New("A handle is 3 to 16 lowercase letters and digits.")
@@ -263,6 +268,9 @@ func (a *App) profile(ctx context.Context, handle string) error {
 	}
 	fmt.Fprintln(a.Out, p.Handle)
 	fmt.Fprintln(a.Out, "Since", p.Since)
+	if p.Tickets != nil {
+		fmt.Fprintln(a.Out, "Tickets:", *p.Tickets)
+	}
 	if len(p.Games) == 0 {
 		fmt.Fprintln(a.Out, "No games played yet.")
 	}
@@ -275,6 +283,42 @@ func (a *App) profile(ctx context.Context, handle string) error {
 	}
 	if p.Plan != "" {
 		fmt.Fprintln(a.Out, "Plan:", Clean(p.Plan))
+	}
+	return nil
+}
+
+// scores prints today's board of a game, the player's own place marked, and under the best if it
+// is not among them.
+func (a *App) scores(ctx context.Context, game string) error {
+	s, err := a.mine()
+	if err != nil {
+		return err
+	}
+	b, err := a.client(s.Relay).Scores(ctx, s.Token, game)
+	if err != nil {
+		return a.answered(err)
+	}
+	if len(b.Board) == 0 && b.You == nil {
+		fmt.Fprintf(a.Out, "No scores of %s yet today (%s, UTC).\n", game, b.Day)
+		return nil
+	}
+	mine := func(p arcade.Placing) bool { return b.You != nil && p.Rank == b.You.Rank }
+	rows := b.Board
+	if b.You != nil && !slices.ContainsFunc(rows, mine) {
+		rows = append(rows, *b.You)
+	}
+	wide := len("HANDLE")
+	for _, p := range rows {
+		wide = max(wide, len(p.Handle))
+	}
+	fmt.Fprintf(a.Out, "%s today, %s (UTC)\n", game, b.Day)
+	fmt.Fprintf(a.Out, "RANK  %-*s  SCORE\n", wide, "HANDLE")
+	for _, p := range rows {
+		mark := ""
+		if mine(p) {
+			mark = "  you"
+		}
+		fmt.Fprintf(a.Out, "%4d  %-*s  %5d%s\n", p.Rank, wide, p.Handle, p.Score, mark)
 	}
 	return nil
 }

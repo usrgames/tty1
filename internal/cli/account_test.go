@@ -37,10 +37,12 @@ type fakeArcade struct {
 	plans   map[string]string   // plan by email
 	hidden  map[string]bool     // whether hidden, by email
 	played  []map[string]any    // the games of every profile
+	board   map[string]any      // breakshot's board today, as the arcade's scores answers it
+	balance map[string]int      // tickets, by email
 }
 
 func newFakeArcade(t *testing.T) *fakeArcade {
-	f := &fakeArcade{t: t, accounts: map[string]string{}, tickets: map[string]string{}, tokens: map[string]string{}, plans: map[string]string{}, hidden: map[string]bool{}, played: []map[string]any{}}
+	f := &fakeArcade{t: t, accounts: map[string]string{}, tickets: map[string]string{}, tokens: map[string]string{}, plans: map[string]string{}, hidden: map[string]bool{}, played: []map[string]any{}, balance: map[string]int{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -60,6 +62,9 @@ func refuse(w http.ResponseWriter, status int, kind, words string) {
 func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 	if handle, ok := strings.CutPrefix(r.URL.Path, "/v2/profile/"); ok {
 		r.SetPathValue("handle", handle)
+	}
+	if game, ok := strings.CutPrefix(r.URL.Path, "/v2/scores/"); ok {
+		r.SetPathValue("game", game)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -120,7 +125,7 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusCreated)
 			json.NewEncoder(w).Encode(map[string]string{"token": t, "handle": in.Handle})
 		}
-	case "GET /v2/whoami", "POST /v2/logout", "DELETE /v2/account", "POST /v2/play", "GET /v2/who", "PUT /v2/plan", "PUT /v2/hidden", "GET /v2/profile/" + r.PathValue("handle"):
+	case "GET /v2/whoami", "POST /v2/logout", "DELETE /v2/account", "POST /v2/play", "GET /v2/who", "PUT /v2/plan", "PUT /v2/hidden", "GET /v2/profile/" + r.PathValue("handle"), "GET /v2/scores/" + r.PathValue("game"):
 		email, ok := f.tokens[token]
 		if !ok {
 			refuse(w, 401, "session", "not signed in")
@@ -150,7 +155,22 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 				refuse(w, 404, "no-player", "no player has that handle")
 				return
 			}
-			json.NewEncoder(w).Encode(map[string]any{"handle": f.accounts[of], "since": "2026-11-29", "games": f.played, "plan": f.plans[of]})
+			p := map[string]any{"handle": f.accounts[of], "since": "2026-11-29", "games": f.played, "plan": f.plans[of]}
+			if of == email {
+				p["tickets"] = f.balance[email]
+			}
+			json.NewEncoder(w).Encode(p)
+			return
+		case "GET /v2/scores/" + r.PathValue("game"):
+			if r.PathValue("game") != "breakshot" {
+				refuse(w, 404, "no-game", "the arcade keeps no scores of that game")
+				return
+			}
+			board := f.board
+			if board == nil {
+				board = map[string]any{"day": "2026-11-30", "board": []any{}}
+			}
+			json.NewEncoder(w).Encode(board)
 			return
 		case "GET /v2/whoami":
 			json.NewEncoder(w).Encode(map[string]string{"handle": f.accounts[email]})
@@ -572,12 +592,12 @@ func TestWhoListsThePlayersInAndHidesOnAsking(t *testing.T) {
 
 func TestAProfileSaysWhatThePlayerShares(t *testing.T) {
 	w, f := signedInAs(t, "kyro")
-	if status, out, _ := w.run("profile", "kyro"); status != 0 || out != "kyro\nSince 2026-11-29\nNo games played yet.\n" {
+	if status, out, _ := w.run("profile", "kyro"); status != 0 || out != "kyro\nSince 2026-11-29\nTickets: 0\nNo games played yet.\n" {
 		t.Errorf("profile with no games or plan = %d %q", status, out)
 	}
 	f.played = []map[string]any{{"game": "breakshot", "matches": 3}, {"game": "rustwake", "matches": 1}}
 	f.plans["player@example.com"] = "practising \x1b[31mthe break"
-	want := "kyro\nSince 2026-11-29\nPlays breakshot (3 matches)\nPlays rustwake (1 match)\nPlan: practising [31mthe break\n"
+	want := "kyro\nSince 2026-11-29\nTickets: 0\nPlays breakshot (3 matches)\nPlays rustwake (1 match)\nPlan: practising [31mthe break\n"
 	if status, out, _ := w.run("profile", "kyro"); status != 0 || out != want {
 		t.Errorf("profile = %d %q, want %q", status, out, want)
 	}
@@ -608,9 +628,58 @@ func TestAPlanIsSetShownAndCleared(t *testing.T) {
 	}
 }
 
+func TestYourOwnProfileAloneShowsYourTickets(t *testing.T) {
+	w, f := signedInAs(t, "kyro")
+	f.mu.Lock()
+	f.balance["player@example.com"] = 17
+	f.accounts["other@example.com"] = "ana"
+	f.mu.Unlock()
+	if status, out, _ := w.run("profile"); status != 0 || out != "kyro\nSince 2026-11-29\nTickets: 17\nNo games played yet.\n" {
+		t.Errorf("profile of your own = %d %q", status, out)
+	}
+	if status, out, _ := w.run("profile", "ana"); status != 0 || strings.Contains(out, "Tickets") {
+		t.Errorf("profile of another = %d %q, want no tickets", status, out)
+	}
+	if status, _, _ := w.run("profile", "kyro", "ana"); status != 2 {
+		t.Errorf("profile of two = %d, want 2", status)
+	}
+}
+
+func TestScoresPrintsTodaysBoardAndYourPlace(t *testing.T) {
+	w, f := signedInAs(t, "kyro")
+	if status, out, _ := w.run("scores", "breakshot"); status != 0 || out != "No scores of breakshot yet today (2026-11-30, UTC).\n" {
+		t.Errorf("scores with none = %d %q", status, out)
+	}
+	place := func(rank int, handle string, score int) map[string]any {
+		return map[string]any{"rank": rank, "handle": handle, "score": score}
+	}
+	f.mu.Lock()
+	f.board = map[string]any{"day": "2026-11-30", "board": []any{place(1, "ana", 9), place(2, "kyro", 10), place(3, "bob", 12)}, "you": place(2, "kyro", 10)}
+	f.mu.Unlock()
+	want := "breakshot today, 2026-11-30 (UTC)\nRANK  HANDLE  SCORE\n   1  ana         9\n   2  kyro       10  you\n   3  bob        12\n"
+	if status, out, errs := w.run("scores", "breakshot"); status != 0 || out != want {
+		t.Errorf("scores = %d %q %q, want %q", status, out, errs, want)
+	}
+	f.mu.Lock()
+	f.board = map[string]any{"day": "2026-11-30", "board": []any{place(1, "averylonghandle1", 9)}, "you": place(14, "kyro", 125)}
+	f.mu.Unlock()
+	want = "breakshot today, 2026-11-30 (UTC)\nRANK  HANDLE            SCORE\n   1  averylonghandle1      9\n  14  kyro                125  you\n"
+	if status, out, _ := w.run("scores", "breakshot"); status != 0 || out != want {
+		t.Errorf("scores with your place under the best = %d %q, want %q", status, out, want)
+	}
+	if status, _, errs := w.run("scores", "rustwake"); status != 1 || errs != "The arcade keeps no scores of that game.\n" {
+		t.Errorf("scores of rustwake = %d %q", status, errs)
+	}
+	for _, args := range [][]string{{"scores"}, {"scores", "breakshot", "rustwake"}, {"scores", "Break!"}} {
+		if status, _, _ := w.run(args...); status != 2 {
+			t.Errorf("%v = %d, want 2", args, status)
+		}
+	}
+}
+
 func TestWhoProfileAndPlanWantASession(t *testing.T) {
 	w, _ := signingIn(t)
-	for _, command := range [][]string{{"who"}, {"profile", "kyro"}, {"plan"}} {
+	for _, command := range [][]string{{"who"}, {"profile", "kyro"}, {"profile"}, {"plan"}, {"scores", "breakshot"}} {
 		if status, _, errs := w.run(command...); status != 1 || errs != "No one is signed in. tty1 login signs you in.\n" {
 			t.Errorf("%v signed out = %d %q", command, status, errs)
 		}

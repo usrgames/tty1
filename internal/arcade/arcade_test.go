@@ -202,3 +202,37 @@ func TestATokenForPlayingIsHeldToItsShape(t *testing.T) {
 		}
 	}
 }
+
+func TestABoardIsHeldToItsShape(t *testing.T) {
+	c, got := answering(t, http.StatusOK, `{"day":"2026-11-30","board":[{"rank":1,"handle":"ana","score":9}],"you":{"rank":14,"handle":"kyro","score":25}}`)
+	b, err := c.Scores(t.Context(), token, "breakshot")
+	if err != nil || b.Day != "2026-11-30" || len(b.Board) != 1 || b.Board[0] != (Placing{1, "ana", 9}) || b.You == nil || *b.You != (Placing{14, "kyro", 25}) {
+		t.Errorf("Scores = %+v %v", b, err)
+	}
+	if r := (*got)[0]; r.Method != "GET" || r.URL.Path != "/v2/scores/breakshot" || r.Header.Get("Authorization") != "Bearer "+token {
+		t.Errorf("sent %s %s with %v", r.Method, r.URL.Path, r.Header)
+	}
+	for _, body := range []string{
+		`{"day":"today","board":[]}`,
+		`{"day":"2026-11-30","board":[{"rank":1,"handle":"Ana!","score":9}]}`,
+		`{"day":"2026-11-30","board":[{"rank":0,"handle":"ana","score":9}]}`,
+		`{"day":"2026-11-30","board":[{"rank":1,"handle":"ana","score":0}]}`,
+		`{"day":"2026-11-30","board":[],"you":{"rank":1,"handle":"kyro\u001b","score":9}}`,
+	} {
+		c, _ := answering(t, http.StatusOK, body)
+		if _, err := c.Scores(t.Context(), token, "breakshot"); !errors.Is(err, ErrNotAnswering) {
+			t.Errorf("Scores answered %s = %v, want ErrNotAnswering", body, err)
+		}
+	}
+}
+
+func TestTicketsAreHeldToTheirShape(t *testing.T) {
+	c, _ := answering(t, http.StatusOK, `{"handle":"kyro","since":"2026-11-29","games":[],"plan":"","tickets":17}`)
+	if p, err := c.ProfileOf(t.Context(), token, "kyro"); err != nil || p.Tickets == nil || *p.Tickets != 17 {
+		t.Errorf("ProfileOf with tickets = %+v %v", p, err)
+	}
+	c, _ = answering(t, http.StatusOK, `{"handle":"kyro","since":"2026-11-29","games":[],"plan":"","tickets":-1}`)
+	if _, err := c.ProfileOf(t.Context(), token, "kyro"); !errors.Is(err, ErrNotAnswering) {
+		t.Errorf("ProfileOf with tickets below none = %v, want ErrNotAnswering", err)
+	}
+}

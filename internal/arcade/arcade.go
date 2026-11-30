@@ -276,7 +276,8 @@ func (c Client) Who(ctx context.Context, token string) ([]Present, error) {
 	return a.Players, nil
 }
 
-// Profile is a player's profile: the handle, since when, the games played, and the plan.
+// Profile is a player's profile: the handle, since when, the games played, and the plan, and on
+// the player's own profile alone their tickets.
 type Profile struct {
 	Handle string `json:"handle"`
 	Since  string `json:"since"`
@@ -284,7 +285,8 @@ type Profile struct {
 		Game    string `json:"game"`
 		Matches int    `json:"matches"`
 	} `json:"games"`
-	Plan string `json:"plan"`
+	Plan    string `json:"plan"`
+	Tickets *int   `json:"tickets"`
 }
 
 // dateShape is a day, as the arcade writes one.
@@ -296,7 +298,7 @@ func (c Client) ProfileOf(ctx context.Context, token, handle string) (Profile, e
 	if err := c.call(ctx, http.MethodGet, "/v2/profile/"+url.PathEscape(handle), token, nil, &p); err != nil {
 		return Profile{}, err
 	}
-	if !Handle(p.Handle) || !dateShape.MatchString(p.Since) || utf8.RuneCountInString(p.Plan) > 80 {
+	if !Handle(p.Handle) || !dateShape.MatchString(p.Since) || utf8.RuneCountInString(p.Plan) > 80 || p.Tickets != nil && *p.Tickets < 0 {
 		return Profile{}, ErrNotAnswering
 	}
 	for _, g := range p.Games {
@@ -305,6 +307,39 @@ func (c Client) ProfileOf(ctx context.Context, token, handle string) (Profile, e
 		}
 	}
 	return p, nil
+}
+
+// Placing is a player's place on a day's board.
+type Placing struct {
+	Rank   int    `json:"rank"`
+	Handle string `json:"handle"`
+	Score  int    `json:"score"`
+}
+
+// Board is a game's board of today: its day, the best places, and the asking player's own, if
+// they have one.
+type Board struct {
+	Day   string    `json:"day"`
+	Board []Placing `json:"board"`
+	You   *Placing  `json:"you"`
+}
+
+// Scores returns today's board of a game, for a session's player.
+func (c Client) Scores(ctx context.Context, token, game string) (Board, error) {
+	var b Board
+	if err := c.call(ctx, http.MethodGet, "/v2/scores/"+url.PathEscape(game), token, nil, &b); err != nil {
+		return Board{}, err
+	}
+	placed := func(p Placing) bool { return Handle(p.Handle) && p.Rank >= 1 && p.Score >= 1 }
+	if !dateShape.MatchString(b.Day) || b.You != nil && !placed(*b.You) {
+		return Board{}, ErrNotAnswering
+	}
+	for _, p := range b.Board {
+		if !placed(p) {
+			return Board{}, ErrNotAnswering
+		}
+	}
+	return b, nil
 }
 
 // SetPlan sets the plan of a session's player; an empty one clears it.
