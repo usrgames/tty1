@@ -53,6 +53,7 @@ func (k key) signs(t *testing.T) Signers {
 // cert is what a test wants a certificate to say. The zero value is a good one for the studio's
 // releases: a user's certificate for who, from day0 for a year.
 type cert struct {
+	serial     uint64   // 0 means 1
 	names      []string // nil means who alone
 	after      uint64   // 0 means day0
 	before     uint64   // 0 means a year after day0
@@ -73,6 +74,9 @@ func (k key) vouch(of key, c cert) []byte {
 	if c.before == 0 {
 		c.before = year
 	}
+	if c.serial == 0 {
+		c.serial = 1
+	}
 	var names []byte
 	for _, n := range c.names {
 		names = field(names, n)
@@ -84,7 +88,7 @@ func (k key) vouch(of key, c cert) []byte {
 	b := field(nil, certKind)
 	b = field(b, "a nonce, which no reader looks at")
 	b = field(b, string(of.pub))
-	b = binary.BigEndian.AppendUint64(b, 1)
+	b = binary.BigEndian.AppendUint64(b, c.serial)
 	b = binary.BigEndian.AppendUint32(b, kind)
 	b = field(b, "made for a test")
 	b = field(b, string(names))

@@ -107,7 +107,7 @@ A release holds `manifest.json`, which names every file with its size and SHA-25
 
 - the signature is for a release, and for nothing else the key might sign;
 - it was made with a certificate, and the built-in root signed that certificate;
-- the certificate is for the studio's releases, is in date by this machine's clock, and carries no condition `tty1` does not understand;
+- the certificate is for the studio's releases, has a serial no lower than this `tty1`'s, so that a renewal can retire a key, is in date by this machine's clock, and carries no condition `tty1` does not understand;
 - the signature matches the manifest, to the byte;
 - the manifest is the one asked for: this program, and a version no older than the one installed, nor than the one the list of games names.
 

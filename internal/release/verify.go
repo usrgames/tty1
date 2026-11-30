@@ -35,16 +35,24 @@ var (
 	ErrNotYet        = errors.New("the certificate is not good yet")
 	ErrEnded         = errors.New("the certificate has ended")
 	ErrCondition     = errors.New("the certificate carries a condition this does not understand")
+	ErrReplaced      = errors.New("the certificate is one the studio has replaced")
 	ErrSignature     = errors.New("the signature does not match")
 )
 
-// Signers is who may sign a release: the root keys, and the one identity and purpose a
-// certificate from them is accepted for.
+// Signers is who may sign a release: the root keys, the one identity and purpose a certificate
+// from them is accepted for, and the smallest serial one may have.
 type Signers struct {
 	identity  string
 	namespace string
 	roots     []ed25519.PublicKey
+	least     uint64
 }
+
+// leastSerial is the smallest serial of a certificate the built-in signers take: the studio's
+// certificate's as this tty1 was released. A renewal raises it, once every release is signed
+// again, so that a tty1 released since refuses the certificates from before it, a taken key's
+// with them (KEYS.md in usrgames/usr.games; #10).
+const leastSerial = 1
 
 // The studio's own list, as published at usr.games/etc/allowed_signers. CI holds this file to
 // the site's, and a test holds the key in it to its fingerprint.
@@ -59,11 +67,13 @@ func Studio() Signers {
 		// The list is part of the program and a test reads it: this cannot happen in a build that passed.
 		panic("release: the built-in list of signers: " + err.Error())
 	}
+	s.least = leastSerial
 	return s
 }
 
 // ParseSigners reads a list in the form of OpenSSH's allowed-signers file. tty1 itself uses the
-// built-in list, through Studio; this is for tests, which make a studio of their own. It accepts
+// built-in list, through Studio; this is for tests, which make a studio of their own, with no
+// smallest serial. It accepts
 // the one shape the studio publishes and nothing wider: each line names an identity, makes an Ed25519
 // key a certificate authority for it, and limits it to one namespace.
 func ParseSigners(list []byte) (Signers, error) {
@@ -142,6 +152,9 @@ func (s Signers) Verify(message, sig []byte, now time.Time) error {
 	}
 	if len(c.conditions) != 0 {
 		return ErrCondition
+	}
+	if c.serial < s.least {
+		return fmt.Errorf("%w: its serial is %d, and this tty1 takes %d and up", ErrReplaced, c.serial, s.least)
 	}
 	// The dates are judged by this machine's clock, so a refusal says what the clock reads.
 	if at := now.Unix(); at < 0 || uint64(at) < c.after {
