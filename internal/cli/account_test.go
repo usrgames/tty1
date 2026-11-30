@@ -32,10 +32,15 @@ type fakeArcade struct {
 	calls    []string // each call, as "METHOD /path"
 	origin   bool     // whether any call named a web page
 	broken   bool     // answer every call as DigitalOcean's edge does a 503
+
+	present []map[string]string // who is in, as the arcade's who answers it
+	plans   map[string]string   // plan by email
+	hidden  map[string]bool     // whether hidden, by email
+	played  []map[string]any    // the games of every profile
 }
 
 func newFakeArcade(t *testing.T) *fakeArcade {
-	f := &fakeArcade{t: t, accounts: map[string]string{}, tickets: map[string]string{}, tokens: map[string]string{}}
+	f := &fakeArcade{t: t, accounts: map[string]string{}, tickets: map[string]string{}, tokens: map[string]string{}, plans: map[string]string{}, hidden: map[string]bool{}, played: []map[string]any{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -53,6 +58,9 @@ func refuse(w http.ResponseWriter, status int, kind, words string) {
 }
 
 func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
+	if handle, ok := strings.CutPrefix(r.URL.Path, "/v2/profile/"); ok {
+		r.SetPathValue("handle", handle)
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls = append(f.calls, r.Method+" "+r.URL.Path)
@@ -62,7 +70,10 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, "<!DOCTYPE html><p>Error code: 503</p>")
 		return
 	}
-	var in struct{ Email, Code, Ticket, Handle string }
+	var in struct {
+		Email, Code, Ticket, Handle, Plan string
+		Hidden                            bool
+	}
 	json.NewDecoder(r.Body).Decode(&in)
 	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
 	switch r.Method + " " + r.URL.Path {
@@ -109,13 +120,38 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusCreated)
 			json.NewEncoder(w).Encode(map[string]string{"token": t, "handle": in.Handle})
 		}
-	case "GET /v2/whoami", "POST /v2/logout", "DELETE /v2/account", "POST /v2/play":
+	case "GET /v2/whoami", "POST /v2/logout", "DELETE /v2/account", "POST /v2/play", "GET /v2/who", "PUT /v2/plan", "PUT /v2/hidden", "GET /v2/profile/" + r.PathValue("handle"):
 		email, ok := f.tokens[token]
 		if !ok {
 			refuse(w, 401, "session", "not signed in")
 			return
 		}
 		switch r.Method + " " + r.URL.Path {
+		case "GET /v2/who":
+			players := []map[string]string{}
+			for _, p := range f.present {
+				if !f.hidden[f.emailOf(p["handle"])] {
+					players = append(players, p)
+				}
+			}
+			json.NewEncoder(w).Encode(map[string]any{"players": players})
+			return
+		case "PUT /v2/plan":
+			if strings.Contains(in.Plan, ".") {
+				refuse(w, 400, "plan", "a plan is one line of 80 characters at most, plain text, with no links or addresses")
+				return
+			}
+			f.plans[email] = strings.TrimSpace(in.Plan)
+		case "PUT /v2/hidden":
+			f.hidden[email] = in.Hidden
+		case "GET /v2/profile/" + r.PathValue("handle"):
+			of := f.emailOf(r.PathValue("handle"))
+			if of == "" {
+				refuse(w, 404, "no-player", "no player has that handle")
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"handle": f.accounts[of], "since": "2026-11-29", "games": f.played, "plan": f.plans[of]})
+			return
 		case "GET /v2/whoami":
 			json.NewEncoder(w).Encode(map[string]string{"handle": f.accounts[email]})
 			return
@@ -487,5 +523,96 @@ func TestAGameRunWithNoTokenToHavePlaysAsAGuest(t *testing.T) {
 	status, out, errs = w.run("run", "rustwake")
 	if status != 0 || out != " \n" || !strings.HasPrefix(errs, "The arcade could not give rustwake a token for playing, so it plays as a guest: the arcade could not be reached") {
 		t.Errorf("run with the arcade gone = %d %q %q", status, out, errs)
+	}
+}
+
+// emailOf returns the email of the account with a handle, or "". It must be called with f.mu held.
+func (f *fakeArcade) emailOf(handle string) string {
+	for email, h := range f.accounts {
+		if h == handle {
+			return email
+		}
+	}
+	return ""
+}
+
+// signedInAs returns a world signed in as handle at a fake arcade.
+func signedInAs(t *testing.T, handle string) (*world, *fakeArcade) {
+	t.Helper()
+	w, f := signingIn(t)
+	w.answers("player@example.com", "123456", handle)
+	if status, _, errs := w.run("login"); status != 0 {
+		t.Fatalf("login = %d %s", status, errs)
+	}
+	return w, f
+}
+
+func TestWhoListsThePlayersInAndHidesOnAsking(t *testing.T) {
+	w, f := signedInAs(t, "kyro")
+	if status, out, _ := w.run("who"); status != 0 || out != "No one is in the arcade right now.\n" {
+		t.Errorf("who with nobody in = %d %q", status, out)
+	}
+	f.present = []map[string]string{{"handle": "ana", "game": "breakshot", "where": "lobby"}, {"handle": "kyro", "game": "breakshot", "where": "playing"}}
+	if status, out, _ := w.run("who"); status != 0 || out != "ana   breakshot  in the lobby\nkyro  breakshot  playing\n" {
+		t.Errorf("who = %d %q", status, out)
+	}
+	if status, out, _ := w.run("who", "--hide"); status != 0 || out != "You are hidden from tty1 who.\n" {
+		t.Errorf("who --hide = %d %q", status, out)
+	}
+	if _, out, _ := w.run("who"); strings.Contains(out, "kyro") {
+		t.Errorf("who after --hide = %q, want kyro left out", out)
+	}
+	if status, out, _ := w.run("who", "--show"); status != 0 || out != "You show in tty1 who again.\n" {
+		t.Errorf("who --show = %d %q", status, out)
+	}
+	if status, _, _ := w.run("who", "--everyone"); status != 2 {
+		t.Errorf("who --everyone = %d, want 2", status)
+	}
+}
+
+func TestAProfileSaysWhatThePlayerShares(t *testing.T) {
+	w, f := signedInAs(t, "kyro")
+	if status, out, _ := w.run("profile", "kyro"); status != 0 || out != "kyro\nSince 2026-11-29\nNo games played yet.\n" {
+		t.Errorf("profile with no games or plan = %d %q", status, out)
+	}
+	f.played = []map[string]any{{"game": "breakshot", "matches": 3}, {"game": "rustwake", "matches": 1}}
+	f.plans["player@example.com"] = "practising \x1b[31mthe break"
+	want := "kyro\nSince 2026-11-29\nPlays breakshot (3 matches)\nPlays rustwake (1 match)\nPlan: practising [31mthe break\n"
+	if status, out, _ := w.run("profile", "kyro"); status != 0 || out != want {
+		t.Errorf("profile = %d %q, want %q", status, out, want)
+	}
+	if status, _, errs := w.run("profile", "nobody"); status != 1 || errs != "No player has that handle.\n" {
+		t.Errorf("profile of nobody = %d %q", status, errs)
+	}
+	if status, _, errs := w.run("profile", "Not-One"); status != 1 || errs != "A handle is 3 to 16 lowercase letters and digits.\n" {
+		t.Errorf("profile of no handle = %d %q", status, errs)
+	}
+}
+
+func TestAPlanIsSetShownAndCleared(t *testing.T) {
+	w, _ := signedInAs(t, "kyro")
+	if _, out, _ := w.run("plan"); out != "You have no plan. tty1 plan \"...\" sets one.\n" {
+		t.Errorf("plan with none = %q", out)
+	}
+	if status, out, _ := w.run("plan", "practising the break"); status != 0 || out != "Your plan is set.\n" {
+		t.Errorf("plan set = %d %q", status, out)
+	}
+	if _, out, _ := w.run("plan"); out != "practising the break\n" {
+		t.Errorf("plan = %q", out)
+	}
+	if status, _, errs := w.run("plan", "see usr.games"); status != 1 || !strings.HasPrefix(errs, "A plan is one line of 80 characters at most") {
+		t.Errorf("plan with an address = %d %q", status, errs)
+	}
+	if status, out, _ := w.run("plan", ""); status != 0 || out != "Your plan is cleared.\n" {
+		t.Errorf("plan cleared = %d %q", status, out)
+	}
+}
+
+func TestWhoProfileAndPlanWantASession(t *testing.T) {
+	w, _ := signingIn(t)
+	for _, command := range [][]string{{"who"}, {"profile", "kyro"}, {"plan"}} {
+		if status, _, errs := w.run(command...); status != 1 || errs != "No one is signed in. tty1 login signs you in.\n" {
+			t.Errorf("%v signed out = %d %q", command, status, errs)
+		}
 	}
 }

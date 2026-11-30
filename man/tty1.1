@@ -27,6 +27,15 @@ tty1 \- the usr.games launcher
 .br
 .B tty1 account delete
 .br
+.B tty1 who
+.RB [ \-\-hide | \-\-show ]
+.br
+.B tty1 profile
+.I handle
+.br
+.B tty1 plan
+.RI [ text ]
+.br
 .B tty1 help
 .br
 .B tty1 \-\-version
@@ -100,6 +109,26 @@ Prints the handle you are signed in as, or says that no one is.
 .B tty1 account delete
 Deletes your account at the arcade at once, with every session of it, once
 you have typed your handle to be sure.
+.TP
+.BR "tty1 who " [ \-\-hide | \-\-show ]
+Lists the players in the arcade now, signed in, and the game each is in: in
+its lobby, or playing.
+With
+.BR \-\-hide ,
+you are left off it;
+.B \-\-show
+puts you back.
+.TP
+.BI "tty1 profile " handle
+Shows a player's profile: the handle, the day they joined, the games they
+have played, and their plan.
+.TP
+.BR "tty1 plan " [\fItext\fR]
+Sets your plan, the line other players see on your profile: 80 characters
+at most, plain text, with no links or addresses.
+With no text it shows your plan, and with
+.B \(dq\(dq
+it clears it.
 .TP
 .B tty1 help
 Shows the commands.
