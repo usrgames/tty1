@@ -79,6 +79,9 @@ const usage = `tty1 is the usr.games launcher: it brings the games home, keeps t
   tty1 logout             sign out
   tty1 whoami             say who is signed in
   tty1 account delete     delete your account, at once
+  tty1 who                who is in the arcade now; --hide keeps you off it
+  tty1 profile HANDLE     show a player's profile
+  tty1 plan [TEXT]        show or set your plan, one line others see
   tty1 help               show this
   tty1 --version          say which tty1 this is
 
@@ -135,6 +138,21 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		}
 		do := map[string]func(context.Context) error{"login": a.login, "logout": a.logout, "whoami": a.whoami}[cmd]
 		return a.status(do(ctx))
+	case "who":
+		if len(rest) > 1 || len(rest) == 1 && rest[0] != "--hide" && rest[0] != "--show" {
+			return a.misuse("tty1 who takes --hide, --show, or nothing")
+		}
+		return a.status(a.who(ctx, strings.Join(rest, "")))
+	case "profile":
+		if len(rest) != 1 {
+			return a.misuse("tty1 profile takes one handle, as in: tty1 profile kyro")
+		}
+		return a.status(a.profile(ctx, rest[0]))
+	case "plan":
+		if len(rest) > 1 {
+			return a.misuse(`tty1 plan takes one line, in quotes, as in: tty1 plan "practising the break"`)
+		}
+		return a.status(a.plan(ctx, rest))
 	case "account":
 		if len(rest) != 1 || rest[0] != "delete" {
 			return a.misuse("tty1 account takes delete, as in: tty1 account delete")

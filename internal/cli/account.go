@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"text/tabwriter"
 	"time"
 
 	"usr.games/tty1/internal/arcade"
@@ -172,15 +173,18 @@ func (a *App) login(ctx context.Context) error {
 	return nil
 }
 
-func (a *App) whoami(ctx context.Context) error {
+// mine returns the session of the player signed in, or why there is none to use.
+func (a *App) mine() (arcade.Session, error) {
 	s, ok, err := a.signedIn()
-	if err != nil {
-		return err
+	if err == nil && !ok {
+		err = errors.New("No one is signed in. tty1 login signs you in.")
 	}
-	if !ok {
-		return errors.New("No one is signed in. tty1 login signs you in.")
-	}
-	handle, err := a.client(s.Relay).Whoami(ctx, s.Token)
+	return s, err
+}
+
+// answered turns what a call with the session came to into what to print, forgetting a session
+// the arcade says has ended.
+func (a *App) answered(err error) error {
 	if arcade.Kind(err) == "session" {
 		if err := arcade.Remove(a.Shelf.Session()); err != nil {
 			return err
@@ -190,7 +194,118 @@ func (a *App) whoami(ctx context.Context) error {
 	if err != nil {
 		return a.refused(err)
 	}
+	return nil
+}
+
+func (a *App) whoami(ctx context.Context) error {
+	s, err := a.mine()
+	if err != nil {
+		return err
+	}
+	handle, err := a.client(s.Relay).Whoami(ctx, s.Token)
+	if err != nil {
+		return a.answered(err)
+	}
 	fmt.Fprintln(a.Out, handle)
+	return nil
+}
+
+// who prints who is in the arcade now, or, with --hide or --show, takes the player off it or puts
+// them back.
+func (a *App) who(ctx context.Context, flag string) error {
+	s, err := a.mine()
+	if err != nil {
+		return err
+	}
+	c := a.client(s.Relay)
+	if flag != "" {
+		if err := c.SetHidden(ctx, s.Token, flag == "--hide"); err != nil {
+			return a.answered(err)
+		}
+		if flag == "--hide" {
+			fmt.Fprintln(a.Out, "You are hidden from tty1 who.")
+		} else {
+			fmt.Fprintln(a.Out, "You show in tty1 who again.")
+		}
+		return nil
+	}
+	players, err := c.Who(ctx, s.Token)
+	if err != nil {
+		return a.answered(err)
+	}
+	if len(players) == 0 {
+		fmt.Fprintln(a.Out, "No one is in the arcade right now.")
+		return nil
+	}
+	w := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
+	for _, p := range players {
+		where := "in the lobby"
+		if p.Where == "playing" {
+			where = "playing"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", p.Handle, p.Game, where)
+	}
+	return w.Flush()
+}
+
+// profile prints a player's profile.
+func (a *App) profile(ctx context.Context, handle string) error {
+	s, err := a.mine()
+	if err != nil {
+		return err
+	}
+	if !arcade.Handle(handle) {
+		return errors.New("A handle is 3 to 16 lowercase letters and digits.")
+	}
+	p, err := a.client(s.Relay).ProfileOf(ctx, s.Token, handle)
+	if err != nil {
+		return a.answered(err)
+	}
+	fmt.Fprintln(a.Out, p.Handle)
+	fmt.Fprintln(a.Out, "Since", p.Since)
+	if len(p.Games) == 0 {
+		fmt.Fprintln(a.Out, "No games played yet.")
+	}
+	for _, g := range p.Games {
+		matches := "matches"
+		if g.Matches == 1 {
+			matches = "match"
+		}
+		fmt.Fprintf(a.Out, "Plays %s (%d %s)\n", g.Game, g.Matches, matches)
+	}
+	if p.Plan != "" {
+		fmt.Fprintln(a.Out, "Plan:", Clean(p.Plan))
+	}
+	return nil
+}
+
+// plan prints the player's plan, or sets it to text; an empty text clears it.
+func (a *App) plan(ctx context.Context, text []string) error {
+	s, err := a.mine()
+	if err != nil {
+		return err
+	}
+	c := a.client(s.Relay)
+	if len(text) == 0 {
+		p, err := c.ProfileOf(ctx, s.Token, s.Handle)
+		if err != nil {
+			return a.answered(err)
+		}
+		if p.Plan == "" {
+			fmt.Fprintln(a.Out, `You have no plan. tty1 plan "..." sets one.`)
+		} else {
+			fmt.Fprintln(a.Out, Clean(p.Plan))
+		}
+		return nil
+	}
+	if err := c.SetPlan(ctx, s.Token, text[0]); err != nil {
+		return a.answered(err)
+	}
+	if strings.TrimSpace(text[0]) == "" {
+		fmt.Fprintln(a.Out, "Your plan is cleared.")
+	} else {
+		fmt.Fprintln(a.Out, "Your plan is set.")
+	}
 	return nil
 }
 

@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"regexp"
 	"time"
+	"unicode/utf8"
 )
 
 // Relay is where tty1 signs in, unless it is told otherwise.
@@ -246,4 +247,72 @@ func (c Client) address(path string) string {
 	u, _ := url.Parse(c.Relay)
 	u.Path = path
 	return u.String()
+}
+
+// gameShape is a game's name, as usr.games names them.
+var gameShape = regexp.MustCompile(`^[a-z][a-z0-9]{0,39}$`)
+
+// Present is a player in the arcade now: their handle, the game, and whether in the lobby or
+// playing.
+type Present struct {
+	Handle string `json:"handle"`
+	Game   string `json:"game"`
+	Where  string `json:"where"` // lobby or playing
+}
+
+// Who returns who is in the arcade now, for a session's player.
+func (c Client) Who(ctx context.Context, token string) ([]Present, error) {
+	var a struct {
+		Players []Present `json:"players"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/v2/who", token, nil, &a); err != nil {
+		return nil, err
+	}
+	for _, p := range a.Players {
+		if !Handle(p.Handle) || !gameShape.MatchString(p.Game) || p.Where != "lobby" && p.Where != "playing" {
+			return nil, ErrNotAnswering
+		}
+	}
+	return a.Players, nil
+}
+
+// Profile is a player's profile: the handle, since when, the games played, and the plan.
+type Profile struct {
+	Handle string `json:"handle"`
+	Since  string `json:"since"`
+	Games  []struct {
+		Game    string `json:"game"`
+		Matches int    `json:"matches"`
+	} `json:"games"`
+	Plan string `json:"plan"`
+}
+
+// dateShape is a day, as the arcade writes one.
+var dateShape = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+
+// ProfileOf returns the profile of the player of handle, for a session's player.
+func (c Client) ProfileOf(ctx context.Context, token, handle string) (Profile, error) {
+	var p Profile
+	if err := c.call(ctx, http.MethodGet, "/v2/profile/"+url.PathEscape(handle), token, nil, &p); err != nil {
+		return Profile{}, err
+	}
+	if !Handle(p.Handle) || !dateShape.MatchString(p.Since) || utf8.RuneCountInString(p.Plan) > 80 {
+		return Profile{}, ErrNotAnswering
+	}
+	for _, g := range p.Games {
+		if !gameShape.MatchString(g.Game) || g.Matches < 0 {
+			return Profile{}, ErrNotAnswering
+		}
+	}
+	return p, nil
+}
+
+// SetPlan sets the plan of a session's player; an empty one clears it.
+func (c Client) SetPlan(ctx context.Context, token, plan string) error {
+	return c.call(ctx, http.MethodPut, "/v2/plan", token, map[string]string{"plan": plan}, nil)
+}
+
+// SetHidden hides a session's player from who, or shows them again.
+func (c Client) SetHidden(ctx context.Context, token string, hidden bool) error {
+	return c.call(ctx, http.MethodPut, "/v2/hidden", token, map[string]bool{"hidden": hidden}, nil)
 }
