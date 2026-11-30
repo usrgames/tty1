@@ -84,6 +84,7 @@ func publicKey(b []byte) (ed25519.PublicKey, error) {
 // certificate is a key that another key vouches for: for whom, from when, and until when.
 type certificate struct {
 	key           ed25519.PublicKey // the key vouched for
+	serial        uint64            // the signer's number for it, raised at each renewal
 	user          bool              // a user's certificate, the kind that signs files, not a host's
 	names         []string          // the identities it is good for
 	after, before uint64            // seconds since 1970: good from after, and no longer at before
@@ -102,7 +103,7 @@ func parseCertificate(b []byte) (*certificate, error) {
 	}
 	r.blob() // a nonce
 	c := &certificate{key: ed25519.PublicKey(r.blob())}
-	r.num64() // the serial number
+	c.serial = r.num64()
 	c.user = r.num32() == 1
 	r.blob() // the certificate's own name
 	names := &reader{rest: r.blob()}

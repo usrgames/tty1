@@ -219,3 +219,38 @@ func FuzzVerify(f *testing.F) {
 		}
 	})
 }
+
+// A certificate below the smallest serial the signers take is one the studio has replaced, as a
+// renewal does with a taken key's, and is refused however good it is otherwise (#10).
+func TestACertificateBelowTheLeastSerialIsRefused(t *testing.T) {
+	root, release, signers := studio(t)
+	signers.least = 5
+	message := []byte("the manifest of a release\n")
+	for serial, want := range map[uint64]error{4: ErrReplaced, 5: nil, 6: nil} {
+		sig := release.sign(message, root.vouch(release, cert{serial: serial}), shape{})
+		if err := signers.Verify(message, sig, noon); !errors.Is(err, want) {
+			t.Errorf("a certificate of serial %d = %v, want %v", serial, err, want)
+		}
+	}
+}
+
+// The built-in signers take the studio's own certificate: the floor is its serial, not above it,
+// or every release would be refused.
+func TestTheStudioTakesItsOwnCertificate(t *testing.T) {
+	manifest, sig := real(t)
+	e, err := parseEnvelope(sig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := parseCertificate(e.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := Studio(); s.least != leastSerial || c.serial < leastSerial {
+		t.Errorf("the built-in floor is %d and the real release's certificate %d, want the floor %d and the certificate at or above it", s.least, c.serial, leastSerial)
+	}
+	t.Logf("the real release's certificate has serial %d", c.serial)
+	if err := Studio().Verify(manifest, sig, time.Date(2027, 3, 1, 12, 0, 0, 0, time.UTC)); err != nil {
+		t.Errorf("the real release under the built-in signers = %v, want it taken", err)
+	}
+}
