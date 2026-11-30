@@ -80,7 +80,8 @@ const usage = `tty1 is the usr.games launcher: it brings the games home, keeps t
   tty1 whoami             say who is signed in
   tty1 account delete     delete your account, at once
   tty1 who                who is in the arcade now; --hide keeps you off it
-  tty1 profile HANDLE     show a player's profile
+  tty1 profile [HANDLE]   show a player's profile, or yours with your tickets
+  tty1 scores GAME        today's best of a game, and your place
   tty1 plan [TEXT]        show or set your plan, one line others see
   tty1 help               show this
   tty1 --version          say which tty1 this is
@@ -144,10 +145,15 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		}
 		return a.status(a.who(ctx, strings.Join(rest, "")))
 	case "profile":
-		if len(rest) != 1 {
-			return a.misuse("tty1 profile takes one handle, as in: tty1 profile kyro")
+		if len(rest) > 1 {
+			return a.misuse("tty1 profile takes one handle, or none for your own, as in: tty1 profile kyro")
 		}
-		return a.status(a.profile(ctx, rest[0]))
+		return a.status(a.profile(ctx, strings.Join(rest, "")))
+	case "scores":
+		if len(rest) != 1 || !fetch.Name(rest[0]) {
+			return a.misuse("tty1 scores takes one game, as in: tty1 scores breakshot")
+		}
+		return a.status(a.scores(ctx, rest[0]))
 	case "plan":
 		if len(rest) > 1 {
 			return a.misuse(`tty1 plan takes one line, in quotes, as in: tty1 plan "practising the break"`)

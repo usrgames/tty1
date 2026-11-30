@@ -1,4 +1,4 @@
-.TH TTY1 1 2026-11-29 usr.games "General Commands Manual"
+.TH TTY1 1 2026-11-30 usr.games "General Commands Manual"
 .SH NAME
 tty1 \- the usr.games launcher
 .SH SYNOPSIS
@@ -31,7 +31,10 @@ tty1 \- the usr.games launcher
 .RB [ \-\-hide | \-\-show ]
 .br
 .B tty1 profile
-.I handle
+.RI [ handle ]
+.br
+.B tty1 scores
+.I game
 .br
 .B tty1 plan
 .RI [ text ]
@@ -119,9 +122,17 @@ you are left off it;
 .B \-\-show
 puts you back.
 .TP
-.BI "tty1 profile " handle
+.BR "tty1 profile " [\fIhandle\fR]
 Shows a player's profile: the handle, the day they joined, the games they
 have played, and their plan.
+With no handle it shows your own, which alone shows your tickets: the
+arcade gives them for a day's best clear of a daily rack, and shows them to
+no one else.
+.TP
+.BI "tty1 scores " game
+Shows today's board of a game: the ten best, by rank, handle and score, and
+your own place, marked, under them if it is not among them.
+Today is the day in UTC.
 .TP
 .BR "tty1 plan " [\fItext\fR]
 Sets your plan, the line other players see on your profile: 80 characters
