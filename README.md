@@ -58,9 +58,25 @@ The first time, `tty1 login` also asks for a handle: 3 to 16 lowercase letters a
 
 The session is kept in `session.json` in `tty1`'s folder, written so that only you can read it; `tty1` refuses one that is not yours, or whose mode lets others read it. A session ends at `tty1 logout`, with the account, or after 180 days unused.
 
-Signed in, `tty1 who` lists the players in the arcade now and their games, and `tty1 who --hide` keeps you off it (`--show` puts you back). `tty1 profile HANDLE` shows a player's profile: since when, the games played, and their plan, the one line `tty1 plan "..."` sets. `tty1 profile` alone shows your own, with your tickets, which no one else sees. `tty1 scores breakshot` shows today's board, the ten best and your place. Only signed-in players see any of it.
+Signed in, `tty1 who` lists the players in the arcade now and their games, and `tty1 who --hide` keeps you off it (`--show` puts you back). `tty1 profile HANDLE` shows a player's profile: since when, the games played, and their plan, the one line `tty1 plan "..."` sets. `tty1 profile` alone shows your own, with your tickets, which no one else sees. `tty1 scores breakshot` shows today's board, the ten best and your place. A player's mark, if they use one, is beside their handle in all three, and their title under it on their profile. Only signed-in players see any of it.
 
 A game never gets the session. Signed in, `tty1 run` asks the arcade for a token for playing, for 5 seconds at most, and gives the game `TTY1_PLAY` and `TTY1_RELAY`: the token opens the arcade's lobby as you and nothing else, and ends after 12 hours or when you sign out. Without one, the game plays as a guest, and a line says why.
+
+## The prize counter
+
+Signed in, `tty1` reaches the arcade's prize counter, where the tickets a day's best clear earns are traded for prizes. A prize is a look and nothing more: a mark beside your handle, a title on your profile, or a felt or a cue for a game's table. Nothing at the counter changes a score.
+
+```sh
+tty1 prizes             # your tickets, every prize and its price, and which are yours
+tty1 redeem felt blue   # trade tickets for a prize, once you type yes
+tty1 use felt blue      # use it; tty1 use felt green goes back to the default
+```
+
+`tty1 redeem` says what a prize costs and what you have, and waits for the word `yes`: a prize cannot be traded back. A name of two words is one prize, so `tty1 use title night owl` and `tty1 use title night-owl` are the same.
+
+Only `tty1` can redeem: it holds the session, and a game is never given it. What a game is given, beside its token for playing, is `TTY1_USES`, what you use of each kind, as `cue=maple,felt=blue,mark=none,title=none`. A game draws what it knows of them.
+
+`tty1` prints a mark only if it is one symbol from a short list of old terminal symbols, and a title only if it is lowercase words, whatever the arcade sends. A prize or a mark it does not know is left out, never an error, so the counter can grow without a new `tty1`.
 
 ## doctor
 

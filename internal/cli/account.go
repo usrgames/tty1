@@ -9,6 +9,7 @@ import (
 	"strings"
 	"text/tabwriter"
 	"time"
+	"unicode/utf8"
 
 	"usr.games/tty1/internal/arcade"
 )
@@ -244,7 +245,7 @@ func (a *App) who(ctx context.Context, flag string) error {
 		if p.Where == "playing" {
 			where = "playing"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\n", p.Handle, p.Game, where)
+		fmt.Fprintf(w, "%s\t%s\t%s\n", marked(p.Handle, p.Mark), p.Game, where)
 	}
 	return w.Flush()
 }
@@ -266,7 +267,10 @@ func (a *App) profile(ctx context.Context, handle string) error {
 	if err != nil {
 		return a.answered(err)
 	}
-	fmt.Fprintln(a.Out, p.Handle)
+	fmt.Fprintln(a.Out, marked(p.Handle, p.Mark))
+	if p.Title != "" {
+		fmt.Fprintln(a.Out, p.Title)
+	}
 	fmt.Fprintln(a.Out, "Since", p.Since)
 	if p.Tickets != nil {
 		fmt.Fprintln(a.Out, "Tickets:", *p.Tickets)
@@ -311,7 +315,7 @@ func (a *App) scores(ctx context.Context, game string) error {
 	}
 	wide := len("HANDLE")
 	for _, p := range rows {
-		wide = max(wide, len(p.Handle))
+		wide = max(wide, utf8.RuneCountInString(marked(p.Handle, p.Mark)))
 	}
 	fmt.Fprintf(a.Out, "%s today, %s (UTC)\n", game, b.Day)
 	fmt.Fprintf(a.Out, "RANK  %-*s  SCORE\n", wide, "HANDLE")
@@ -320,7 +324,7 @@ func (a *App) scores(ctx context.Context, game string) error {
 		if mine(p) {
 			mark = "  you"
 		}
-		fmt.Fprintf(a.Out, "%4d  %-*s  %5d%s\n", p.Rank, wide, p.Handle, p.Score, mark)
+		fmt.Fprintf(a.Out, "%4d  %-*s  %5d%s\n", p.Rank, wide, marked(p.Handle, p.Mark), p.Score, mark)
 	}
 	return nil
 }
@@ -420,16 +424,16 @@ func (a *App) refused(err error) error {
 }
 
 // playing asks the arcade for a token for playing, for a game about to run, if a player is signed
-// in, and returns it with the relay it is good at. Not getting one is no failure: the game plays
+// in, and returns it with the relay it is good at and the prizes the player uses. Not getting one is no failure: the game plays
 // as a guest, and a player who expected otherwise is told why in a line.
-func (a *App) playing(ctx context.Context, game string) (token, relay string) {
+func (a *App) playing(ctx context.Context, game string) (token, relay, uses string) {
 	s, ok, err := a.signedIn()
 	if err != nil {
 		fmt.Fprintln(a.Err, Clean(err.Error()))
-		return "", ""
+		return "", "", ""
 	}
 	if !ok {
-		return "", ""
+		return "", "", ""
 	}
 	// A game is not kept waiting long for a network that is not there.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -441,10 +445,195 @@ func (a *App) playing(ctx context.Context, game string) (token, relay string) {
 			fmt.Fprintln(a.Err, Clean(err.Error()))
 		}
 		fmt.Fprintf(a.Err, "Your session ended, so %s plays as a guest. tty1 login signs you in again.\n", game)
-		return "", ""
+		return "", "", ""
 	case err != nil:
 		fmt.Fprintf(a.Err, "The arcade could not give %s a token for playing, so it plays as a guest: %s.\n", game, Clean(strings.TrimSuffix(err.Error(), ".")))
-		return "", ""
+		return "", "", ""
 	}
-	return p.Token, s.Relay
+	// What the player uses of each kind, as cue=maple,felt=blue: the game draws what it knows
+	// of them, and its own defaults for the rest.
+	pairs := make([]string, 0, len(p.Uses))
+	for kind, name := range p.Uses {
+		pairs = append(pairs, kind+"="+name)
+	}
+	slices.Sort(pairs)
+	return p.Token, s.Relay, strings.Join(pairs, ",")
+}
+
+// marked returns a handle with the mark its player uses beside it, if they use one.
+func marked(handle, mark string) string {
+	if mark == "" {
+		return handle
+	}
+	return handle + " " + mark
+}
+
+// kindHeads are the headings of the kinds of prize tty1 knows; another kind is headed by its name.
+var kindHeads = map[string]string{
+	"mark":  "MARKS, beside your handle",
+	"title": "TITLES, on your profile",
+	"felt":  "FELTS, for breakshot's table",
+	"cue":   "CUES, for breakshot",
+}
+
+// tickets says a count of tickets in words.
+func tickets(n int) string {
+	switch n {
+	case 0:
+		return "no tickets"
+	case 1:
+		return "1 ticket"
+	}
+	return fmt.Sprintf("%d tickets", n)
+}
+
+// prizeWords names a prize in a sentence, as the blue felt or the night owl title.
+func prizeWords(kind, name string) string {
+	return strings.ReplaceAll(name, "-", " ") + " " + kind
+}
+
+// prizes prints the prize counter: the player's tickets, then every prize by kind with its price,
+// and which are theirs and in use.
+func (a *App) prizes(ctx context.Context) error {
+	s, err := a.mine()
+	if err != nil {
+		return err
+	}
+	c, err := a.client(s.Relay).Counter(ctx, s.Token)
+	if err != nil {
+		return a.answered(err)
+	}
+	fmt.Fprintf(a.Out, "You have %s.\n\n", tickets(c.Tickets))
+	wide := 0
+	for _, p := range c.Prizes {
+		wide = max(wide, len(p.Name), len(c.Defaults[p.Kind]))
+	}
+	row := func(kind, name, shows, price string, yours bool) {
+		if shows == "" {
+			shows = " "
+		}
+		state := ""
+		if yours {
+			state = "  yours"
+			if c.Uses[kind] == name {
+				state += ", in use"
+			}
+		}
+		fmt.Fprintf(a.Out, "  %-*s  %s  %5s%s\n", wide, name, shows, price, state)
+	}
+	kind := ""
+	for _, p := range c.Prizes {
+		if p.Kind != kind {
+			kind = p.Kind
+			head, known := kindHeads[kind]
+			if !known {
+				if head = strings.ToUpper(kind) + "S"; p.Game != "" {
+					head += ", for " + p.Game
+				}
+			}
+			fmt.Fprintln(a.Out, head)
+			// What everyone has of a kind, where it has a name of its own: the green felt.
+			if d := c.Defaults[kind]; d != "" && d != "none" {
+				row(kind, d, "", "free", true)
+			}
+		}
+		row(p.Kind, p.Name, p.Shows, fmt.Sprint(p.Price), p.Yours)
+	}
+	if len(c.Prizes) == 0 {
+		fmt.Fprintln(a.Out, "The counter is empty for now.")
+		return nil
+	}
+	fmt.Fprintln(a.Out, "\nTo trade tickets for a prize: tty1 redeem mark dot. To use one of yours: tty1 use mark dot.")
+	return nil
+}
+
+// redeem trades the player's tickets for a prize, once they have seen what it costs and said yes:
+// a prize cannot be traded back.
+func (a *App) redeem(ctx context.Context, kind, name string) error {
+	s, err := a.mine()
+	if err != nil {
+		return err
+	}
+	c := a.client(s.Relay)
+	counter, err := c.Counter(ctx, s.Token)
+	if err != nil {
+		return a.answered(err)
+	}
+	what := "The " + prizeWords(kind, name)
+	none := fmt.Errorf("The counter has no %s named %s. tty1 prizes lists them.", kind, name)
+	yours := fmt.Errorf("%s is already yours. tty1 use %s %s puts it in use.", what, kind, name)
+	var prize *arcade.Prize
+	for i, p := range counter.Prizes {
+		if p.Kind == kind && p.Name == name {
+			prize = &counter.Prizes[i]
+		}
+	}
+	switch {
+	case prize == nil && name != "none" && counter.Defaults[kind] == name:
+		return fmt.Errorf("%s is the one everyone has, so there is nothing to redeem.", what)
+	case prize == nil:
+		return none
+	case prize.Yours:
+		return yours
+	case counter.Tickets < prize.Price:
+		have := "none"
+		if counter.Tickets > 0 {
+			have = fmt.Sprint(counter.Tickets)
+		}
+		return fmt.Errorf("%s costs %s, and you have %s.", what, tickets(prize.Price), have)
+	}
+	fmt.Fprintf(a.Out, "%s costs %d of your %s.\nA prize cannot be traded back.\n", what, prize.Price, tickets(counter.Tickets))
+	typed, err := a.ask(ctx, "Type yes to go on:")
+	if err != nil {
+		return err
+	}
+	if typed != "yes" {
+		return errors.New("Nothing was redeemed.")
+	}
+	left, err := c.Redeem(ctx, s.Token, kind, name)
+	switch arcade.Kind(err) {
+	case "yours":
+		return yours
+	case "no-prize":
+		return none
+	case "short":
+		return fmt.Errorf("%s costs %s, and you no longer have them. Nothing was redeemed.", what, tickets(prize.Price))
+	}
+	if err != nil {
+		return a.answered(err)
+	}
+	fmt.Fprintf(a.Out, "%s is yours. %s left.\n", what, sentence(tickets(left)))
+	return nil
+}
+
+// use has the player use a prize of theirs, or the default of its kind.
+func (a *App) use(ctx context.Context, kind, name string) error {
+	s, err := a.mine()
+	if err != nil {
+		return err
+	}
+	err = a.client(s.Relay).Use(ctx, s.Token, kind, name)
+	switch arcade.Kind(err) {
+	case "not-yours":
+		return fmt.Errorf("The %s is not yours yet. To trade tickets for it: tty1 redeem %s %s", prizeWords(kind, name), kind, name)
+	case "no-prize":
+		return fmt.Errorf("The counter has no %s named %s. tty1 prizes lists them.", kind, name)
+	}
+	if err != nil {
+		return a.answered(err)
+	}
+	words := strings.ReplaceAll(name, "-", " ")
+	switch {
+	case kind == "mark" && name == "none":
+		fmt.Fprintln(a.Out, "Your handle shows no mark now.")
+	case kind == "mark":
+		fmt.Fprintf(a.Out, "Your handle shows the %s mark now.\n", words)
+	case kind == "title" && name == "none":
+		fmt.Fprintln(a.Out, "Your profile shows no title now.")
+	case kind == "title":
+		fmt.Fprintf(a.Out, "Your profile shows the title %s now.\n", words)
+	default:
+		fmt.Fprintf(a.Out, "Your %s is %s from your next game.\n", kind, words)
+	}
+	return nil
 }

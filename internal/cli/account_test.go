@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -39,10 +41,21 @@ type fakeArcade struct {
 	played  []map[string]any    // the games of every profile
 	board   map[string]any      // breakshot's board today, as the arcade's scores answers it
 	balance map[string]int      // tickets, by email
+
+	stock  []map[string]any             // the prize counter's prizes
+	owned  map[string]map[string]bool   // the prizes redeemed, as "kind name", by email
+	using  map[string]map[string]string // the prize in use of a kind, by email
+	marks  map[string]string            // the mark a profile shows, by email, as the arcade would send it
+	titles map[string]string            // the title a profile shows, by email
+	odd    map[string]string            // more pairs for a play's uses, as an arcade tty1 does not know might send
+	short  bool                         // refuse every redeem as short of tickets
+	stale  bool                         // list no prize as the asker's, as a counter read before a redeem elsewhere
+	bare   bool                         // answer a play with no uses, as an arcade from before prizes
 }
 
 func newFakeArcade(t *testing.T) *fakeArcade {
-	f := &fakeArcade{t: t, accounts: map[string]string{}, tickets: map[string]string{}, tokens: map[string]string{}, plans: map[string]string{}, hidden: map[string]bool{}, played: []map[string]any{}, balance: map[string]int{}}
+	f := &fakeArcade{t: t, accounts: map[string]string{}, tickets: map[string]string{}, tokens: map[string]string{}, plans: map[string]string{}, hidden: map[string]bool{}, played: []map[string]any{}, balance: map[string]int{},
+		stock: slices.Clone(fakeStock), owned: map[string]map[string]bool{}, using: map[string]map[string]string{}, marks: map[string]string{}, titles: map[string]string{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
@@ -76,11 +89,14 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Email, Code, Ticket, Handle, Plan string
-		Hidden                            bool
+		Email, Code, Ticket, Handle, Plan, Name string
+		Hidden                                  bool
 	}
 	json.NewDecoder(r.Body).Decode(&in)
 	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if f.counter(w, r, token, in.Name) {
+		return
+	}
 	switch r.Method + " " + r.URL.Path {
 	case "POST /v2/login":
 		f.code, f.tries = "123456", 0
@@ -156,6 +172,12 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			p := map[string]any{"handle": f.accounts[of], "since": "2026-11-29", "games": f.played, "plan": f.plans[of]}
+			if f.marks[of] != "" {
+				p["mark"] = f.marks[of]
+			}
+			if f.titles[of] != "" {
+				p["title"] = f.titles[of]
+			}
 			if of == email {
 				p["tickets"] = f.balance[email]
 			}
@@ -176,7 +198,13 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 			json.NewEncoder(w).Encode(map[string]string{"handle": f.accounts[email]})
 			return
 		case "POST /v2/play":
-			json.NewEncoder(w).Encode(map[string]string{"token": playToken, "handle": f.accounts[email]})
+			play := map[string]any{"token": playToken, "handle": f.accounts[email]}
+			if !f.bare {
+				uses := f.uses(email)
+				maps.Copy(uses, f.odd)
+				play["uses"] = uses
+			}
+			json.NewEncoder(w).Encode(play)
 			return
 		case "DELETE /v2/account":
 			delete(f.accounts, email)
@@ -192,6 +220,93 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// fakeStock is the prize counter the fake arcade opens with: a few prizes of each kind, as the
+// arcade answers them.
+var fakeStock = []map[string]any{
+	{"kind": "mark", "name": "dot", "price": 20, "shows": "•"},
+	{"kind": "mark", "name": "spade", "price": 40, "shows": "♠"},
+	{"kind": "title", "name": "night-owl", "price": 300, "shows": "night owl"},
+	{"kind": "felt", "name": "blue", "price": 400, "game": "breakshot"},
+	{"kind": "cue", "name": "ebony", "price": 1500, "game": "breakshot"},
+}
+
+var fakeDefaults = map[string]string{"mark": "none", "title": "none", "felt": "green", "cue": "maple"}
+
+// uses returns what a player uses of each kind: what they chose, or the kind's default.
+func (f *fakeArcade) uses(email string) map[string]string {
+	uses := maps.Clone(fakeDefaults)
+	maps.Copy(uses, f.using[email])
+	return uses
+}
+
+// counter answers the prize counter's three calls as the arcade does, and reports whether the
+// call was one of them.
+func (f *fakeArcade) counter(w http.ResponseWriter, r *http.Request, token, name string) bool {
+	path := r.Method + " " + r.URL.Path
+	kind, using := strings.CutPrefix(path, "PUT /v2/uses/")
+	prize, redeeming := strings.CutPrefix(path, "POST /v2/prizes/")
+	if path != "GET /v2/prizes" && !using && !redeeming {
+		return false
+	}
+	email, ok := f.tokens[token]
+	if !ok {
+		refuse(w, 401, "session", "not signed in")
+		return true
+	}
+	find := func(kind, name string) map[string]any {
+		for _, p := range f.stock {
+			if p["kind"] == kind && p["name"] == name {
+				return p
+			}
+		}
+		return nil
+	}
+	switch {
+	case redeeming:
+		kind, name, _ := strings.Cut(prize, "/")
+		p := find(kind, name)
+		switch {
+		case p == nil:
+			refuse(w, 404, "no-prize", "the counter has no such prize")
+		case f.owned[email][kind+" "+name]:
+			refuse(w, 409, "yours", "that prize is already yours")
+		case f.short || f.balance[email] < p["price"].(int):
+			refuse(w, 409, "short", "not enough tickets for that prize")
+		default:
+			f.balance[email] -= p["price"].(int)
+			if f.owned[email] == nil {
+				f.owned[email] = map[string]bool{}
+			}
+			f.owned[email][kind+" "+name] = true
+			w.WriteHeader(http.StatusCreated)
+			json.NewEncoder(w).Encode(map[string]int{"tickets": f.balance[email]})
+		}
+	case using:
+		d, known := fakeDefaults[kind]
+		switch {
+		case !known || name != d && find(kind, name) == nil:
+			refuse(w, 404, "no-prize", "the counter has no such prize")
+		case name != d && !f.owned[email][kind+" "+name]:
+			refuse(w, 409, "not-yours", "that prize is not yours yet; redeem it first")
+		default:
+			if f.using[email] == nil {
+				f.using[email] = map[string]string{}
+			}
+			f.using[email][kind] = name
+			w.WriteHeader(http.StatusNoContent)
+		}
+	default:
+		prizes := []map[string]any{}
+		for _, p := range f.stock {
+			q := maps.Clone(p)
+			q["yours"] = !f.stale && f.owned[email][fmt.Sprint(p["kind"], " ", p["name"])]
+			prizes = append(prizes, q)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"tickets": f.balance[email], "prizes": prizes, "defaults": fakeDefaults, "uses": f.uses(email)})
+	}
+	return true
 }
 
 // playToken is the token for playing the fake arcade gives: of the arcade's shape, and the same

@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 	"unicode/utf8"
 )
@@ -69,10 +70,12 @@ var (
 )
 
 // Play is a token for playing: what a game is handed in place of the session's token, which
-// opens the arcade's lobby as the player and does nothing else.
+// opens the arcade's lobby as the player and does nothing else. Uses is the prize the player uses
+// of each kind, a kind's default among them, for the game to draw.
 type Play struct {
-	Token  string `json:"token"`
-	Handle string `json:"handle"`
+	Token  string            `json:"token"`
+	Handle string            `json:"handle"`
+	Uses   map[string]string `json:"uses"`
 }
 
 // Play asks for a token for playing, for the session of token.
@@ -84,6 +87,7 @@ func (c Client) Play(ctx context.Context, token string) (Play, error) {
 	if !playShape.MatchString(p.Token) || !Handle(p.Handle) {
 		return Play{}, ErrNotAnswering
 	}
+	p.Uses = named(p.Uses)
 	return p, nil
 }
 
@@ -256,6 +260,7 @@ var gameShape = regexp.MustCompile(`^[a-z][a-z0-9]{0,39}$`)
 // playing.
 type Present struct {
 	Handle string `json:"handle"`
+	Mark   string `json:"mark"` // the mark they use, if tty1 prints it
 	Game   string `json:"game"`
 	Where  string `json:"where"` // lobby or playing
 }
@@ -268,18 +273,21 @@ func (c Client) Who(ctx context.Context, token string) ([]Present, error) {
 	if err := c.call(ctx, http.MethodGet, "/v2/who", token, nil, &a); err != nil {
 		return nil, err
 	}
-	for _, p := range a.Players {
+	for i, p := range a.Players {
 		if !Handle(p.Handle) || !gameShape.MatchString(p.Game) || p.Where != "lobby" && p.Where != "playing" {
 			return nil, ErrNotAnswering
 		}
+		a.Players[i].Mark = Mark(p.Mark)
 	}
 	return a.Players, nil
 }
 
-// Profile is a player's profile: the handle, since when, the games played, and the plan, and on
-// the player's own profile alone their tickets.
+// Profile is a player's profile: the handle, the mark and the title they use, since when, the
+// games played, and the plan, and on the player's own profile alone their tickets.
 type Profile struct {
 	Handle string `json:"handle"`
+	Mark   string `json:"mark"`
+	Title  string `json:"title"`
 	Since  string `json:"since"`
 	Games  []struct {
 		Game    string `json:"game"`
@@ -306,14 +314,19 @@ func (c Client) ProfileOf(ctx context.Context, token, handle string) (Profile, e
 			return Profile{}, ErrNotAnswering
 		}
 	}
+	p.Mark = Mark(p.Mark)
+	if !wordsShape.MatchString(p.Title) {
+		p.Title = "" // a title is lowercase words, and anything else is shown as none
+	}
 	return p, nil
 }
 
-// Placing is a player's place on a day's board.
+// Placing is a player's place on a day's board, and the mark they use, if tty1 prints it.
 type Placing struct {
 	Rank   int    `json:"rank"`
 	Handle string `json:"handle"`
 	Score  int    `json:"score"`
+	Mark   string `json:"mark"`
 }
 
 // Board is a game's board of today: its day, the best places, and the asking player's own, if
@@ -334,10 +347,14 @@ func (c Client) Scores(ctx context.Context, token, game string) (Board, error) {
 	if !dateShape.MatchString(b.Day) || b.You != nil && !placed(*b.You) {
 		return Board{}, ErrNotAnswering
 	}
-	for _, p := range b.Board {
+	for i, p := range b.Board {
 		if !placed(p) {
 			return Board{}, ErrNotAnswering
 		}
+		b.Board[i].Mark = Mark(p.Mark)
+	}
+	if b.You != nil {
+		b.You.Mark = Mark(b.You.Mark)
 	}
 	return b, nil
 }
@@ -350,4 +367,117 @@ func (c Client) SetPlan(ctx context.Context, token, plan string) error {
 // SetHidden hides a session's player from who, or shows them again.
 func (c Client) SetHidden(ctx context.Context, token string, hidden bool) error {
 	return c.call(ctx, http.MethodPut, "/v2/hidden", token, map[string]bool{"hidden": hidden}, nil)
+}
+
+// The prize counter: tickets are redeemed for prizes, and a player uses one of each kind, or the
+// kind's default. What the arcade says of prizes is held to shapes as the rest is, but what tty1
+// does not know is left out and never an error, so that the arcade's stock can grow without a new
+// tty1: a prize or a use tty1 cannot name, a mark it does not print, a title that is not words.
+
+var (
+	kindShape  = regexp.MustCompile(`^[a-z]{1,16}$`)
+	prizeShape = regexp.MustCompile(`^[a-z][a-z-]{0,23}$`)
+	wordsShape = regexp.MustCompile(`^[a-z][a-z ]{0,23}$`)
+)
+
+// marks are the symbols tty1 prints beside a handle: the old terminal set the arcade's marks are
+// drawn from, each one cell wide. A mark outside it is printed as none, so that nothing else can
+// be put beside a name, and a new mark from within it needs no new tty1.
+const marks = "•♠♣♥♦♪★☼☺☻♫►◄▲▼◆◇○●■□☆"
+
+// Mark returns s if it is a mark tty1 prints beside a handle, and nothing otherwise.
+func Mark(s string) string {
+	if utf8.RuneCountInString(s) != 1 || !strings.Contains(marks, s) {
+		return ""
+	}
+	return s
+}
+
+// Named reports whether kind and name have the shapes of a prize's: what tty1 will put in a call.
+func Named(kind, name string) bool {
+	return kindShape.MatchString(kind) && prizeShape.MatchString(name)
+}
+
+// named returns the pairs of a kind and a prize's name in m, without any that is not shaped as one.
+func named(m map[string]string) map[string]string {
+	out := make(map[string]string, len(m))
+	for kind, name := range m {
+		if Named(kind, name) {
+			out[kind] = name
+		}
+	}
+	return out
+}
+
+// Prize is a prize on the counter: its kind and name, its price in tickets, the symbol it shows
+// if it is a mark tty1 prints, the game it is for, if it is for one, and whether it is the
+// asker's.
+type Prize struct {
+	Kind  string `json:"kind"`
+	Name  string `json:"name"`
+	Price int    `json:"price"`
+	Shows string `json:"shows"`
+	Game  string `json:"game"`
+	Yours bool   `json:"yours"`
+}
+
+// Counter is the prize counter as a player sees it: their tickets, the prizes in the arcade's
+// order, each kind's default, and what they use of each kind.
+type Counter struct {
+	Tickets  int               `json:"tickets"`
+	Prizes   []Prize           `json:"prizes"`
+	Defaults map[string]string `json:"defaults"`
+	Uses     map[string]string `json:"uses"`
+}
+
+// Counter returns the prize counter, for a session's player.
+func (c Client) Counter(ctx context.Context, token string) (Counter, error) {
+	var got Counter
+	if err := c.call(ctx, http.MethodGet, "/v2/prizes", token, nil, &got); err != nil {
+		return Counter{}, err
+	}
+	if got.Tickets < 0 {
+		return Counter{}, ErrNotAnswering
+	}
+	out := Counter{Tickets: got.Tickets, Defaults: named(got.Defaults), Uses: named(got.Uses)}
+	for _, p := range got.Prizes {
+		if !Named(p.Kind, p.Name) || p.Price < 1 || p.Game != "" && !gameShape.MatchString(p.Game) {
+			continue
+		}
+		// Only a mark's symbol is printed; a title is told by its name.
+		if p.Shows = Mark(p.Shows); p.Kind != "mark" {
+			p.Shows = ""
+		}
+		out.Prizes = append(out.Prizes, p)
+	}
+	return out, nil
+}
+
+// noPrize is what a call for a prize tty1 cannot name comes to, as the arcade would refuse it:
+// nothing but a kind and a name of their shapes goes into a call's address.
+var noPrize = &Error{Kind: "no-prize", Words: "the counter has no such prize"}
+
+// Redeem trades a session's player's tickets for a prize, and returns the tickets left.
+func (c Client) Redeem(ctx context.Context, token, kind, name string) (int, error) {
+	if !Named(kind, name) {
+		return 0, noPrize
+	}
+	var a struct {
+		Tickets *int `json:"tickets"`
+	}
+	if err := c.call(ctx, http.MethodPost, "/v2/prizes/"+kind+"/"+name, token, nil, &a); err != nil {
+		return 0, err
+	}
+	if a.Tickets == nil || *a.Tickets < 0 {
+		return 0, ErrNotAnswering
+	}
+	return *a.Tickets, nil
+}
+
+// Use has a session's player use a prize of theirs, or the default of its kind.
+func (c Client) Use(ctx context.Context, token, kind, name string) error {
+	if !Named(kind, name) {
+		return noPrize
+	}
+	return c.call(ctx, http.MethodPut, "/v2/uses/"+kind, token, map[string]string{"name": name}, nil)
 }
