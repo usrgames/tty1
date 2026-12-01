@@ -1,6 +1,9 @@
 # macOS
 .DS_Store
 
+# the binary from `go build` in the repo root
+/tty1
+
 # test and coverage output
 *.test
 *.out

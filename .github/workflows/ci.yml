@@ -12,10 +12,11 @@ permissions:
 env:
   GOTOOLCHAIN: local
 
-# A newer push to the same branch or pull request makes the older run pointless.
+# A newer push to the same pull request makes the older run pointless. On main every commit keeps
+# its own run, so that each one's result is known.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   # Formatting, vet and the tests. The tests of the signature check ask the runner's own
@@ -59,3 +60,14 @@ jobs:
       # that drifted would make tty1 refuse every release, or trust a key the site no longer names.
       - name: the built-in list of signers is the site's
         run: curl -fsSL https://raw.githubusercontent.com/usrgames/usr.games/main/site/etc/allowed_signers | cmp - internal/release/allowed_signers
+      # The version of staticcheck is pinned in the Makefile.
+      - run: make lint
+      # The studio's standard: STANDARD.md of usrgames/.github, at the commit this repository meets.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: usrgames/.github
+          ref: 61c31f1150843004db205d9c9108e2c0a4af5655
+          path: .standard
+          persist-credentials: false
+      - name: the studio's standard
+        run: sh .standard/standard/check.sh program tty1
