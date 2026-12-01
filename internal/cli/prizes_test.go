@@ -1,9 +1,14 @@
 package cli
 
 import (
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const me = "player@example.com"
@@ -59,7 +64,7 @@ func TestPrizesShowsTheCounterAndWhatIsYours(t *testing.T) {
 
 	// What is yours and what is in use are marked, and a default out of use is yours all the
 	// same. A kind tty1 has no heading for is headed by its name, a mark it does not print is
-	// listed without one, and a prize it cannot name is left out.
+	// listed without one, and a prize it cannot name, or whose price is no count, is left out.
 	f.set(func() {
 		f.balance[me] = 1
 		f.owned[me] = map[string]bool{"mark dot": true, "felt blue": true, "mark spade": true}
@@ -70,6 +75,8 @@ func TestPrizesShowsTheCounterAndWhatIsYours(t *testing.T) {
 			map[string]any{"kind": "Mark", "name": "x", "price": 7},
 			map[string]any{"kind": "mark", "name": "a b", "price": 7},
 			map[string]any{"kind": "mark", "name": "free", "price": 0},
+			map[string]any{"kind": "mark", "name": "gift", "price": "free"},
+			map[string]any{"kind": "mark", "name": "half", "price": 1.5},
 			map[string]any{"kind": "mark", "name": "far", "price": 7, "game": "../x"})
 	})
 	want = "You have 1 ticket.\n\n" +
@@ -201,6 +208,113 @@ func TestRedeemSpendsNothingWithoutAYes(t *testing.T) {
 	}
 }
 
+// Once the yes is in, tty1 never says that nothing happened unless the arcade said so. A redeem
+// that reached the arcade spends the tickets whether or not its answer comes back: tty1 says it
+// cannot tell, and where to look. Each time here the arcade did redeem.
+func TestAfterTheYesNoAnswerIsNotNothingDone(t *testing.T) {
+	const cannot = " cannot say whether the tickets were spent. tty1 prizes shows whether the blue felt is yours.\n"
+	for _, c := range []struct {
+		what string
+		lost func(w http.ResponseWriter, r *http.Request, stop func()) // what becomes of the answer
+		errs string
+	}{
+		{"tty1 stopped while the answer was on its way", func(w http.ResponseWriter, r *http.Request, stop func()) {
+			stop()
+			// The answer is held back until tty1 has hung up, so that it cannot come first.
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+			}
+		}, "tty1 was stopped before the arcade answered, so it" + cannot},
+		{"the line cut before the answer", func(http.ResponseWriter, *http.Request, func()) {
+			panic(http.ErrAbortHandler)
+		}, "The arcade could not be reached, so tty1" + cannot},
+		{"the page DigitalOcean's edge shows in the answer's place", func(w http.ResponseWriter, r *http.Request, stop func()) {
+			w.WriteHeader(http.StatusGatewayTimeout)
+			io.WriteString(w, "<!DOCTYPE html><p>Error code: 503</p>")
+		}, "The arcade did not answer, so tty1" + cannot},
+		{"an answer that says nothing of the tickets left", func(w http.ResponseWriter, r *http.Request, stop func()) {
+			w.WriteHeader(http.StatusCreated)
+			io.WriteString(w, `{"tickets":"twelve"}`)
+		}, "The arcade did not answer, so tty1" + cannot},
+	} {
+		w, f := rich(t, 412)
+		ctx, stop := context.WithCancel(context.Background())
+		f.set(func() {
+			f.around = func(rw http.ResponseWriter, r *http.Request, arcade http.HandlerFunc) {
+				if r.Method != http.MethodPost {
+					arcade(rw, r)
+					return
+				}
+				arcade(httptest.NewRecorder(), r) // the arcade redeems, and its answer goes nowhere
+				c.lost(rw, r, stop)
+			}
+		})
+		w.answers("yes")
+		w.err.Reset()
+		status := w.app.Run(ctx, []string{"redeem", "felt", "blue"})
+		stop()
+		if errs := w.err.String(); status != 1 || errs != c.errs {
+			t.Errorf("%s: redeem = %d %q, want 1 %q", c.what, status, errs, c.errs)
+		}
+		f.set(func() {
+			if !f.owned[me]["felt blue"] || f.balance[me] != 12 {
+				t.Errorf("%s: the arcade holds %d tickets and the blue felt is the player's: %v; the test wants a redeem that went through", c.what, f.balance[me], f.owned[me]["felt blue"])
+			}
+		})
+	}
+
+	// Before the yes nothing was asked for, so stopped then, nothing was done.
+	w, f := rich(t, 412)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	f.set(func() {
+		f.around = func(rw http.ResponseWriter, r *http.Request, arcade http.HandlerFunc) {
+			stop()
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+			}
+		}
+	})
+	w.answers("yes")
+	w.err.Reset()
+	if status := w.app.Run(ctx, []string{"redeem", "felt", "blue"}); status != 1 || w.err.String() != "Nothing was done.\n" {
+		t.Errorf("redeem stopped while it read the counter = %d %q, want 1 and nothing done", status, w.err.String())
+	}
+	if got := f.spends(); len(got) != 0 {
+		t.Errorf("the arcade was asked %v, want no redeem", got)
+	}
+}
+
+// The price a yes was given for is the price that is taken, or nothing is: the price shown goes
+// with the redeem, and the arcade refuses one whose price is no longer the prize's.
+func TestRedeemTakesThePriceItShowedOrNothing(t *testing.T) {
+	w, f := rich(t, 412)
+	f.set(func() {
+		f.around = func(rw http.ResponseWriter, r *http.Request, arcade http.HandlerFunc) {
+			if r.Method == http.MethodPost { // the stock changes while the question waits
+				f.set(func() { f.stock[0] = map[string]any{"kind": "mark", "name": "dot", "price": 400, "shows": "•"} })
+			}
+			arcade(rw, r)
+		}
+	})
+	w.answers("yes")
+	asked := "The dot mark costs 20 of your 412 tickets.\nA prize cannot be traded back.\nType yes to go on: "
+	said := "The dot mark costs a different number of tickets now, so nothing was redeemed. tty1 prizes shows what it costs.\n"
+	if status, out, errs := w.run("redeem", "mark", "dot"); status != 1 || out != asked || errs != said {
+		t.Errorf("redeem of a prize whose price changed after the question = %d %q %q, want 1 %q %q", status, out, errs, asked, said)
+	}
+	if got := f.spends(); !slices.Equal(got, []string{"POST /v2/prizes/mark/dot"}) {
+		t.Errorf("the arcade was asked %v, want the one redeem it refused", got)
+	}
+	f.set(func() {
+		if f.balance[me] != 412 || f.owned[me]["mark dot"] {
+			t.Errorf("%d tickets are left of 412, and the dot is the player's: %v; want nothing taken", f.balance[me], f.owned[me]["mark dot"])
+		}
+	})
+}
+
 func TestUseSaysWhatItChanged(t *testing.T) {
 	w, f := rich(t, 0)
 	f.set(func() { f.owned[me] = map[string]bool{"mark dot": true, "felt blue": true, "title night-owl": true} })
@@ -236,7 +350,7 @@ func TestUseSaysWhatItChanged(t *testing.T) {
 
 func TestMarksAndTitlesShowWhereAPlayerDoes(t *testing.T) {
 	w, f := rich(t, 0)
-	place := func(rank int, handle string, score int, mark string) map[string]any {
+	place := func(rank int, handle string, score int, mark any) map[string]any {
 		p := map[string]any{"rank": rank, "handle": handle, "score": score}
 		if mark != "" {
 			p["mark"] = mark
@@ -252,14 +366,15 @@ func TestMarksAndTitlesShowWhereAPlayerDoes(t *testing.T) {
 	}
 
 	// A mark tty1 does not print is no mark: a two-cell picture, an escape, two symbols, a
-	// symbol outside its list, a letter. The board prints, and your row is still yours.
-	for _, odd := range []string{"🎱", "\x1b[2J", "♠♠", "→", "x", " ", "‮"} {
+	// symbol outside its list, a letter, and what is no string at all. The board prints, and
+	// your row is still yours.
+	for _, odd := range []any{"🎱", "\x1b[2J", "♠♠", "→", "x", " ", "‮", 7, true, []string{"♠"}, map[string]string{"mark": "♠"}} {
 		f.set(func() {
 			f.board = map[string]any{"day": "2026-12-01", "board": []any{place(1, "ana", 9, odd), place(2, "kyro", 10, odd)}, "you": place(2, "kyro", 10, odd)}
 		})
 		want := "breakshot today, 2026-12-01 (UTC)\nRANK  HANDLE  SCORE\n   1  ana         9\n   2  kyro       10  you\n"
 		if status, out, errs := w.run("scores", "breakshot"); status != 0 || out != want {
-			t.Errorf("scores with the mark %q = %d %q %q, want no mark printed", odd, status, out, errs)
+			t.Errorf("scores with the mark %#v = %d %q %q, want no mark printed", odd, status, out, errs)
 		}
 	}
 
@@ -306,10 +421,11 @@ func TestAGameIsToldWhatItsPlayerUses(t *testing.T) {
 	if status, out, errs := w.run("run", "breakshot"); status != 0 || out != "[cue=maple,felt=green,mark=none,title=none]\n" || errs != "" {
 		t.Errorf("run signed in, using nothing = %d %q %q, want each kind's default", status, out, errs)
 	}
-	// What the player uses, and never a pair that is not a kind and a prize's name.
+	// What the player uses, and never a pair that is not a kind and a prize's name: the game is
+	// still signed in, and told the rest.
 	f.set(func() {
 		f.using[me] = map[string]string{"felt": "blue", "mark": "dot"}
-		f.odd = map[string]string{"Bad Kind": "x", "hat": "A,B=C", "": "", "cue,felt": "sand"}
+		f.odd = map[string]any{"Bad Kind": "x", "hat": "A,B=C", "": "", "cue,felt": "sand", "trail": 3, "glow": []string{"on"}}
 	})
 	if status, out, errs := w.run("run", "breakshot"); status != 0 || out != "[cue=maple,felt=blue,mark=dot,title=none]\n" || errs != "" {
 		t.Errorf("run signed in = %d %q %q, want what the player uses", status, out, errs)

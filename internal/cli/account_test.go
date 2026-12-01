@@ -1,8 +1,10 @@
 package cli
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -47,16 +49,28 @@ type fakeArcade struct {
 	using  map[string]map[string]string // the prize in use of a kind, by email
 	marks  map[string]string            // the mark a profile shows, by email, as the arcade would send it
 	titles map[string]string            // the title a profile shows, by email
-	odd    map[string]string            // more pairs for a play's uses, as an arcade tty1 does not know might send
+	odd    map[string]any               // more pairs for a play's uses, as an arcade tty1 does not know might send
 	short  bool                         // refuse every redeem as short of tickets
 	stale  bool                         // list no prize as the asker's, as a counter read before a redeem elsewhere
 	bare   bool                         // answer a play with no uses, as an arcade from before prizes
+
+	// around, if set, is handed each call in the arcade's stead, with the arcade to pass it on
+	// to: for what no arcade does on request, such as an answer that is lost on its way back.
+	around func(w http.ResponseWriter, r *http.Request, arcade http.HandlerFunc)
 }
 
 func newFakeArcade(t *testing.T) *fakeArcade {
 	f := &fakeArcade{t: t, accounts: map[string]string{}, tickets: map[string]string{}, tokens: map[string]string{}, plans: map[string]string{}, hidden: map[string]bool{}, played: []map[string]any{}, balance: map[string]int{},
 		stock: slices.Clone(fakeStock), owned: map[string]map[string]bool{}, using: map[string]map[string]string{}, marks: map[string]string{}, titles: map[string]string{}}
-	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
+	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		around := f.around
+		f.mu.Unlock()
+		if around == nil {
+			around = func(w http.ResponseWriter, r *http.Request, arcade http.HandlerFunc) { arcade(w, r) }
+		}
+		around(w, r, f.serve)
+	}))
 	t.Cleanup(f.srv.Close)
 	return f
 }
@@ -92,9 +106,10 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 		Email, Code, Ticket, Handle, Plan, Name string
 		Hidden                                  bool
 	}
-	json.NewDecoder(r.Body).Decode(&in)
+	body, _ := io.ReadAll(r.Body)
+	json.Unmarshal(body, &in)
 	token, _ := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
-	if f.counter(w, r, token, in.Name) {
+	if f.counter(w, r, token, in.Name, body) {
 		return
 	}
 	switch r.Method + " " + r.URL.Path {
@@ -200,8 +215,13 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 		case "POST /v2/play":
 			play := map[string]any{"token": playToken, "handle": f.accounts[email]}
 			if !f.bare {
-				uses := f.uses(email)
-				maps.Copy(uses, f.odd)
+				uses := maps.Clone(f.odd)
+				if uses == nil {
+					uses = map[string]any{}
+				}
+				for kind, name := range f.uses(email) {
+					uses[kind] = name
+				}
 				play["uses"] = uses
 			}
 			json.NewEncoder(w).Encode(play)
@@ -242,8 +262,10 @@ func (f *fakeArcade) uses(email string) map[string]string {
 }
 
 // counter answers the prize counter's three calls as the arcade does, and reports whether the
-// call was one of them.
-func (f *fakeArcade) counter(w http.ResponseWriter, r *http.Request, token, name string) bool {
+// call was one of them. A redeem's body may name the price its player was shown, as the arcade's
+// handler reads it: one that names another than the prize's is refused before anything else of
+// the prize is looked at, and spends nothing; no body, or a price of 0 or less, names none.
+func (f *fakeArcade) counter(w http.ResponseWriter, r *http.Request, token, name string, body []byte) bool {
 	path := r.Method + " " + r.URL.Path
 	kind, using := strings.CutPrefix(path, "PUT /v2/uses/")
 	prize, redeeming := strings.CutPrefix(path, "POST /v2/prizes/")
@@ -266,8 +288,20 @@ func (f *fakeArcade) counter(w http.ResponseWriter, r *http.Request, token, name
 	switch {
 	case redeeming:
 		kind, name, _ := strings.Cut(prize, "/")
+		var shown struct {
+			Price int `json:"price"`
+		}
+		if err := json.NewDecoder(bytes.NewReader(body)).Decode(&shown); err != nil && !errors.Is(err, io.EOF) {
+			refuse(w, 400, "request", "the request is not the JSON sign-in reads")
+			return true
+		}
 		p := find(kind, name)
+		d, standard := fakeDefaults[kind]
 		switch {
+		case p != nil && shown.Price > 0 && shown.Price != p["price"].(int):
+			refuse(w, 409, "price", "that prize costs a different number of tickets now")
+		case standard && name == d:
+			refuse(w, 409, "yours", "that prize is already yours") // a default is everyone's
 		case p == nil:
 			refuse(w, 404, "no-prize", "the counter has no such prize")
 		case f.owned[email][kind+" "+name]:
