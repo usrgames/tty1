@@ -36,7 +36,7 @@ jobs:
     needs: build
     if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.again) }}
     uses: usrgames/.github/.github/workflows/publish.yml@8383ba303422fc225d9b0481f80e104ab32b718e
-    # Two of the half's jobs write: take, which holds the hand-over to its manifest, and publish.
+    # Two of the half's jobs write: take, which holds the release to its manifest, and publish.
     # The rest only read.
     permissions:
       contents: write
