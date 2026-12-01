@@ -1,8 +1,9 @@
 name: release
 
-# A tag v* releases tty1 through the workflow every usr.games repository shares: built, signed
-# once a person has approved, tried on three kinds of machine, then published. What it does,
-# and how to rehearse it or sign a release again, is in RELEASES.md of usrgames/.github.
+# A tag v* releases tty1 through the two halves of the workflow every usr.games repository shares:
+# build.yml builds it, and publish.yml signs it once a person has approved, tries it on three kinds
+# of machine, then publishes it. What it does, and how to rehearse it or sign a release again, is
+# in RELEASES.md of usrgames/.github.
 on:
   push:
     tags: ["v*"]
@@ -21,14 +22,25 @@ permissions:
   contents: read
 
 jobs:
-  release:
-    uses: usrgames/.github/.github/workflows/release.yml@4c0b30bab1c73ab727d2e273a0b2c506479df02a
-    # The shared workflow's last job publishes the release. Every other job there only reads.
+  build:
+    # Signing a release again builds nothing.
+    if: ${{ !inputs.again }}
+    uses: usrgames/.github/.github/workflows/build.yml@8383ba303422fc225d9b0481f80e104ab32b718e
+    with:
+      name: tty1
+      # The page goes in each archive, and is shipped as HTML for the site.
+      man: man/tty1.1
+      rehearsal: ${{ inputs.rehearsal || false }}
+
+  publish:
+    needs: build
+    if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.again) }}
+    uses: usrgames/.github/.github/workflows/publish.yml@8383ba303422fc225d9b0481f80e104ab32b718e
+    # The half's last job publishes the release. Every other job there only reads.
     permissions:
       contents: write
     with:
       name: tty1
-      # The page goes in each archive, and is shipped as HTML for the site.
       man: man/tty1.1
       rehearsal: ${{ inputs.rehearsal || false }}
       again: ${{ inputs.again || false }}
