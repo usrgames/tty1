@@ -750,6 +750,21 @@ func TestAProfileSaysWhatThePlayerShares(t *testing.T) {
 	if status, out, _ := w.run("profile", "kyro"); status != 0 || out != want {
 		t.Errorf("profile = %d %q, want %q", status, out, want)
 	}
+	// An arcade that counts wins says them beside the matches.
+	f.plans["player@example.com"] = ""
+	for _, c := range []struct {
+		played []map[string]any
+		want   string
+	}{
+		{[]map[string]any{{"game": "breakshot", "matches": 12, "won": 7}, {"game": "rustwake", "matches": 1, "won": 1}}, "Plays breakshot (12 matches, 7 won)\nPlays rustwake (1 match, 1 won)\n"},
+		{[]map[string]any{{"game": "breakshot", "matches": 3, "won": 0}}, "Plays breakshot (3 matches, none won)\n"},
+	} {
+		f.played = c.played
+		want := "kyro\nSince 2026-11-29\nTickets: 0\n" + c.want
+		if status, out, _ := w.run("profile", "kyro"); status != 0 || out != want {
+			t.Errorf("profile with wins = %d %q, want %q", status, out, want)
+		}
+	}
 	if status, _, errs := w.run("profile", "nobody"); status != 1 || errs != "No player has that handle.\n" {
 		t.Errorf("profile of nobody = %d %q", status, errs)
 	}

@@ -282,7 +282,8 @@ func (c Client) Who(ctx context.Context, token string) ([]Present, error) {
 }
 
 // Profile is a player's profile: the handle, the mark and the title they use, since when, the
-// games played, and the plan, and on the player's own profile alone their tickets.
+// games played with the matches and the wins, and the plan, and on the player's own profile
+// alone their tickets.
 type Profile struct {
 	Handle string `json:"handle"`
 	Mark   Symbol `json:"mark"`
@@ -291,9 +292,27 @@ type Profile struct {
 	Games  []struct {
 		Game    string `json:"game"`
 		Matches int    `json:"matches"`
+		Won     Count  `json:"won"` // not sent by an arcade from before it counted wins
 	} `json:"games"`
 	Plan    string `json:"plan"`
 	Tickets *int   `json:"tickets"`
+}
+
+// Count is a whole number an answer may leave out. One sent as null, or as another type than a
+// whole number, reads as one not sent, as a mark of another type reads as none, and never as an
+// error.
+type Count struct {
+	N    int
+	Sent bool
+}
+
+func (c *Count) UnmarshalJSON(data []byte) error {
+	var sent *int
+	*c = Count{}
+	if json.Unmarshal(data, &sent) == nil && sent != nil {
+		*c = Count{N: *sent, Sent: true}
+	}
+	return nil
 }
 
 // dateShape is a day, as the arcade writes one.
@@ -309,7 +328,7 @@ func (c Client) ProfileOf(ctx context.Context, token, handle string) (Profile, e
 		return Profile{}, ErrNotAnswering
 	}
 	for _, g := range p.Games {
-		if !gameShape.MatchString(g.Game) || g.Matches < 0 {
+		if !gameShape.MatchString(g.Game) || g.Matches < 0 || g.Won.Sent && (g.Won.N < 0 || g.Won.N > g.Matches) {
 			return Profile{}, ErrNotAnswering
 		}
 	}
