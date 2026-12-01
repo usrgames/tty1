@@ -51,21 +51,24 @@ func archive(t *testing.T, entries ...entry) []byte {
 	return buf.Bytes()
 }
 
-// A release's archive as the release workflow packs it: the folder itself, the program, the licence.
+// A release's archive as the release workflow packs it: the folder itself, the licence, the
+// notices of what the program is built from, the program, and its manual page.
 func TestAReleasesArchiveIsUnpacked(t *testing.T) {
 	dir := t.TempDir()
 	names, err := Into(dir, bytes.NewReader(archive(t,
 		entry{name: "./", kind: tar.TypeDir, mode: 0o700},
 		entry{name: "./LICENSE", body: "MIT\n"},
+		entry{name: "./NOTICES", body: "glonk.dev\n"},
 		entry{name: "./hello", body: "#!/bin/sh\necho hello\n", mode: 0o755},
+		entry{name: "./hello.1", body: ".TH HELLO 1\n"},
 	)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Equal(names, []string{"LICENSE", "hello"}) {
-		t.Errorf("wanted LICENSE and hello, got %v", names)
+	if !slices.Equal(names, []string{"LICENSE", "NOTICES", "hello", "hello.1"}) {
+		t.Errorf("wanted LICENSE, NOTICES, hello and hello.1, got %v", names)
 	}
-	for name, want := range map[string]os.FileMode{"LICENSE": 0o644, "hello": 0o755} {
+	for name, want := range map[string]os.FileMode{"LICENSE": 0o644, "NOTICES": 0o644, "hello": 0o755, "hello.1": 0o644} {
 		info, err := os.Lstat(filepath.Join(dir, name))
 		if err != nil {
 			t.Fatal(err)

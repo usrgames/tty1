@@ -455,9 +455,12 @@ func TestTty1ReplacesItselfWholeOrNotAtAll(t *testing.T) {
 		}
 		return string(b)
 	}
+	// tty1's archive as the release workflow packs it: the folder itself, then the licence, the
+	// notices, the program and its manual page. Only the program is kept.
 	newer := func(w *world, version string, r rel) {
 		if r.archive == nil {
-			r.archive = pack(t, entry{name: "./LICENSE", body: "MIT\n"}, entry{name: "./tty1", body: "tty1 " + version})
+			r.archive = pack(t, entry{name: "./", kind: tar.TypeDir}, entry{name: "./LICENSE", body: "MIT\n"}, entry{name: "./NOTICES", body: "glonk.dev\n"},
+				entry{name: "./tty1", body: "tty1 " + version}, entry{name: "./tty1.1", body: ".TH TTY1 1\n"})
 		}
 		w.publish("tty1", version, r)
 	}
