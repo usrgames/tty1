@@ -284,7 +284,16 @@ func (a *App) profile(ctx context.Context, handle string) error {
 		if g.Matches == 1 {
 			matches = "match"
 		}
-		fmt.Fprintf(a.Out, "Plays %s (%d %s)\n", g.Game, g.Matches, matches)
+		won := ""
+		switch {
+		case !g.Won.Sent:
+			// An arcade from before it counted wins: the line as it was.
+		case g.Won.N == 0:
+			won = ", none won"
+		default:
+			won = fmt.Sprintf(", %d won", g.Won.N)
+		}
+		fmt.Fprintf(a.Out, "Plays %s (%d %s%s)\n", g.Game, g.Matches, matches, won)
 	}
 	if p.Plan != "" {
 		fmt.Fprintln(a.Out, "Plan:", Clean(p.Plan))

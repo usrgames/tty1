@@ -240,6 +240,41 @@ func TestTicketsAreHeldToTheirShape(t *testing.T) {
 	}
 }
 
+// A game's wins are 0 to its matches. An arcade from before it counted wins sends none, and a
+// count of another type reads as none sent, as a mark of another type does.
+func TestWinsAreHeldToTheirShape(t *testing.T) {
+	profile := func(games string) string {
+		return `{"handle":"ana","since":"2026-11-29","games":[` + games + `],"plan":"rack them"}`
+	}
+	for games, want := range map[string]Count{
+		`{"game":"breakshot","matches":12,"won":7}`:       {7, true},
+		`{"game":"breakshot","matches":12,"won":12}`:      {12, true},
+		`{"game":"breakshot","matches":12,"won":0}`:       {0, true},
+		`{"game":"breakshot","matches":12}`:               {},
+		`{"game":"breakshot","matches":12,"won":null}`:    {},
+		`{"game":"breakshot","matches":12,"won":"7"}`:     {},
+		`{"game":"breakshot","matches":12,"won":7.5}`:     {},
+		`{"game":"breakshot","matches":12,"won":true}`:    {},
+		`{"game":"breakshot","matches":12,"won":[7]}`:     {},
+		`{"game":"breakshot","matches":12,"won":{"n":7}}`: {},
+	} {
+		c, _ := answering(t, http.StatusOK, profile(games))
+		if p, err := c.ProfileOf(t.Context(), token, "ana"); err != nil || len(p.Games) != 1 || p.Games[0].Matches != 12 || p.Games[0].Won != want || p.Plan != "rack them" {
+			t.Errorf("ProfileOf with the games %s = %+v %v, want the won %+v and the rest", games, p, err, want)
+		}
+	}
+	for _, games := range []string{
+		`{"game":"breakshot","matches":12,"won":-1}`,
+		`{"game":"breakshot","matches":12,"won":13}`,
+		`{"game":"rustwake","matches":2,"won":1},{"game":"breakshot","matches":0,"won":1}`,
+	} {
+		c, _ := answering(t, http.StatusOK, profile(games))
+		if _, err := c.ProfileOf(t.Context(), token, "ana"); !errors.Is(err, ErrNotAnswering) {
+			t.Errorf("ProfileOf with the games %s = %v, want ErrNotAnswering", games, err)
+		}
+	}
+}
+
 func TestAMarkIsOneSymbolTty1Prints(t *testing.T) {
 	for _, m := range []string{"•", "♠", "♣", "♥", "♦", "♪", "★", "☼", "☺", "□"} {
 		if Mark(m) != m {
