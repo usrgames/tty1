@@ -30,7 +30,7 @@ tar -xzf tty1_darwin_arm64.tar.gz
 mv tty1 ~/.local/bin/
 ```
 
-The archive holds `tty1`, its `LICENSE`, and its manual page, `tty1.1`.
+The archive holds `tty1`, its `LICENSE`, its manual page, `tty1.1`, and `NOTICES`, the licences of Go and of the modules `tty1` is built from.
 
 **From the source.** `go build` in a clone of this repository.
 
