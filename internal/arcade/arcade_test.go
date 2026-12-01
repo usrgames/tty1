@@ -253,6 +253,17 @@ func TestAMarkIsOneSymbolTty1Prints(t *testing.T) {
 			t.Errorf("Mark(%q) = %q, want none", m, Mark(m))
 		}
 	}
+	// Nor a part of one: every byte of every mark, alone, is in the list of them and is no mark.
+	for _, m := range []string{"•", "♠", "☼", "□", "☆"} {
+		for i := range len(m) {
+			if part := m[i : i+1]; Mark(part) != "" {
+				t.Errorf("Mark(%q), one byte of %s = %q, want none", part, m, Mark(part))
+			}
+		}
+	}
+	if Mark("\ufffd") != "" {
+		t.Error("the mark Go reads a broken byte as is no mark")
+	}
 }
 
 func TestThePrizeCounterIsHeldToItsShapes(t *testing.T) {
@@ -292,9 +303,9 @@ func TestThePrizeCounterIsHeldToItsShapes(t *testing.T) {
 	}
 }
 
-func TestRedeemAndUseSendOnlyAKindAndAName(t *testing.T) {
+func TestRedeemSendsThePriceShownAndUseOnlyAKindAndAName(t *testing.T) {
 	c, got := answering(t, http.StatusCreated, `{"tickets":12}`)
-	if left, err := c.Redeem(t.Context(), token, "felt", "blue"); err != nil || left != 12 {
+	if left, err := c.Redeem(t.Context(), token, "felt", "blue", 400); err != nil || left != 12 {
 		t.Errorf("Redeem = %d %v, want 12 left", left, err)
 	}
 	if r := (*got)[0]; r.Method != "POST" || r.URL.Path != "/v2/prizes/felt/blue" || r.Header.Get("Authorization") != "Bearer "+token {
@@ -302,9 +313,14 @@ func TestRedeemAndUseSendOnlyAKindAndAName(t *testing.T) {
 	}
 	for _, body := range []string{`{}`, `{"tickets":-1}`, `{"tickets":"12"}`} {
 		c, _ := answering(t, http.StatusCreated, body)
-		if _, err := c.Redeem(t.Context(), token, "felt", "blue"); !errors.Is(err, ErrNotAnswering) {
+		if _, err := c.Redeem(t.Context(), token, "felt", "blue", 400); !errors.Is(err, ErrNotAnswering) {
 			t.Errorf("Redeem answered %s = %v, want ErrNotAnswering", body, err)
 		}
+	}
+	// The arcade's refusal of a price that is not the prize's is its kind, as any refusal is.
+	c, _ = answering(t, http.StatusConflict, `{"error":"that prize costs a different number of tickets now","kind":"price"}`)
+	if _, err := c.Redeem(t.Context(), token, "felt", "blue", 400); Kind(err) != "price" {
+		t.Errorf("Redeem refused for its price = %v, want the kind price", err)
 	}
 
 	var sent []string
@@ -315,13 +331,18 @@ func TestRedeemAndUseSendOnlyAKindAndAName(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 	c = Client{Relay: srv.URL}
+	// The price the player was shown goes with the redeem, for the arcade to hold it to.
+	if c.Redeem(t.Context(), token, "felt", "blue", 400); len(sent) != 1 || sent[0] != `POST /v2/prizes/felt/blue {"price":400}` {
+		t.Errorf("Redeem sent %q, want the price it was given", sent)
+	}
+	sent = nil
 	if err := c.Use(t.Context(), token, "title", "night-owl"); err != nil || len(sent) != 1 || sent[0] != `PUT /v2/uses/title {"name":"night-owl"}` {
 		t.Errorf("Use = %v, and sent %q", err, sent)
 	}
 	// Nothing but a kind and a name of their shapes goes into a call's address.
 	sent = nil
 	for _, p := range [][2]string{{"felt", "../../account"}, {"felt", "a/b"}, {"../v2", "x"}, {"felt", ""}, {"", "blue"}, {"felt", "Blue"}, {"felt", "blue?x=1"}, {"felt", "a b"}, {"felt", "%2e%2e"}} {
-		if _, err := c.Redeem(t.Context(), token, p[0], p[1]); Kind(err) != "no-prize" {
+		if _, err := c.Redeem(t.Context(), token, p[0], p[1], 400); Kind(err) != "no-prize" {
 			t.Errorf("Redeem(%q, %q) = %v, want it refused as no prize", p[0], p[1], err)
 		}
 		if err := c.Use(t.Context(), token, p[0], p[1]); Kind(err) != "no-prize" {
@@ -353,7 +374,7 @@ func TestMarksTitlesAndUsesAreHeldToTheirShapes(t *testing.T) {
 		{"♠", " owl", "♠", ""},
 	} {
 		client, _ := answering(t, http.StatusOK, `{"handle":"ana","mark":"`+c.mark+`","title":"`+c.title+`","since":"2026-11-29","games":[],"plan":""}`)
-		if p, err := client.ProfileOf(t.Context(), token, "ana"); err != nil || p.Mark != c.wantMark || p.Title != c.wantTitle {
+		if p, err := client.ProfileOf(t.Context(), token, "ana"); err != nil || string(p.Mark) != c.wantMark || string(p.Title) != c.wantTitle {
 			t.Errorf("ProfileOf with the mark %q and the title %q = %q, %q, %v; want %q, %q", c.mark, c.title, p.Mark, p.Title, err, c.wantMark, c.wantTitle)
 		}
 	}
@@ -365,5 +386,89 @@ func TestMarksTitlesAndUsesAreHeldToTheirShapes(t *testing.T) {
 	c, _ = answering(t, http.StatusOK, `{"day":"2026-11-30","board":[{"rank":1,"handle":"ana","score":9,"mark":"♠"},{"rank":2,"handle":"kyro","score":10,"mark":"🎱"}],"you":{"rank":2,"handle":"kyro","score":10,"mark":"🎱"}}`)
 	if b, err := c.Scores(t.Context(), token, "breakshot"); err != nil || b.Board[0].Mark != "♠" || b.Board[1].Mark != "" || b.You.Mark != "" || b.Board[1] != *b.You {
 		t.Errorf("Scores = %+v %v, want the spade, no mark tty1 does not print, and your row still yours", b, err)
+	}
+}
+
+// One value of another type than tty1 reads is left out like anything else tty1 does not know,
+// and what it was sent with still reads: a prize priced in words, a use that is a number, a mark
+// or a title that is no string. What makes an answer no answer still does.
+func TestAValueOfAnotherTypeIsLeftOutAndTheRestStillReads(t *testing.T) {
+	c, _ := answering(t, http.StatusOK, `{"tickets":412,"prizes":[
+		{"kind":"mark","name":"dot","price":20,"shows":"•"},
+		{"kind":"hat","name":"top","price":"free"},
+		{"kind":"hat","name":"bowler","price":1.5},
+		{"kind":"hat","name":"cap","price":{"tickets":5}},
+		{"kind":"hat","name":"fez","price":5,"game":7},
+		{"kind":"hat","name":"tam","price":5,"yours":"yes"},
+		{"kind":7,"name":"x","price":5},
+		"a prize", null, 7, [],
+		{"kind":"mark","name":"spade","price":40,"shows":7},
+		{"kind":"felt","name":"blue","price":400,"game":"breakshot","yours":true}],
+		"defaults":{"mark":"none","felt":"green","cue":7,"hat":null},
+		"uses":{"mark":"dot","felt":["blue"],"cue":{"name":"maple"},"title":true}}`)
+	counter, err := c.Counter(t.Context(), token)
+	want := []Prize{{"mark", "dot", 20, "•", "", false}, {"mark", "spade", 40, "", "", false}, {"felt", "blue", 400, "", "breakshot", true}}
+	if err != nil || counter.Tickets != 412 || !slices.Equal(counter.Prizes, want) {
+		t.Errorf("Counter = %+v %v, want %+v: each prize that does not read left out, and a mark's symbol that is no string", counter, err, want)
+	}
+	if fmt.Sprint(counter.Defaults) != "map[felt:green mark:none]" || fmt.Sprint(counter.Uses) != "map[mark:dot]" {
+		t.Errorf("Counter's defaults = %v and uses = %v, want only those that are names", counter.Defaults, counter.Uses)
+	}
+
+	good := "p1." + strings.Repeat("a", 54) + "." + strings.Repeat("b", 43)
+	for uses, want := range map[string]string{
+		`{"felt":"blue","cue":"maple","trail":3,"hat":null,"cap":["a"],"title":{"name":"x"}}`: "map[cue:maple felt:blue]",
+		`"felt=blue"`:  "map[]",
+		`["felt"]`:     "map[]",
+		`7`:            "map[]",
+		`null`:         "map[]",
+		`{"felt":"x"}`: "map[felt:x]",
+	} {
+		c, _ := answering(t, http.StatusOK, `{"token":"`+good+`","handle":"kyro","uses":`+uses+`}`)
+		if p, err := c.Play(t.Context(), token); err != nil || p.Token != good || fmt.Sprint(p.Uses) != want {
+			t.Errorf("Play with the uses %s = %v %v, want the token and %s", uses, p.Uses, err, want)
+		}
+	}
+
+	for _, odd := range []string{`7`, `true`, `null`, `1.5`, `["♠"]`, `{"mark":"♠"}`} {
+		c, _ := answering(t, http.StatusOK, `{"players":[{"handle":"ana","mark":`+odd+`,"game":"breakshot","where":"lobby"},{"handle":"bob","mark":"♠","game":"breakshot","where":"playing"}]}`)
+		if who, err := c.Who(t.Context(), token); err != nil || len(who) != 2 || who[0] != (Present{"ana", "", "breakshot", "lobby"}) || who[1].Mark != "♠" {
+			t.Errorf("Who with the mark %s = %+v %v, want ana with no mark and bob with the spade", odd, who, err)
+		}
+		c, _ = answering(t, http.StatusOK, `{"day":"2026-11-30","board":[{"rank":1,"handle":"ana","score":9,"mark":"♠"},{"rank":2,"handle":"kyro","score":10,"mark":`+odd+`}],"you":{"rank":2,"handle":"kyro","score":10,"mark":`+odd+`}}`)
+		if b, err := c.Scores(t.Context(), token, "breakshot"); err != nil || len(b.Board) != 2 || b.Board[0].Mark != "♠" || b.Board[1] != (Placing{2, "kyro", 10, ""}) || b.You == nil || *b.You != b.Board[1] {
+			t.Errorf("Scores with the mark %s = %+v %v, want the board, kyro with no mark, and your row still yours", odd, b, err)
+		}
+		c, _ = answering(t, http.StatusOK, `{"handle":"ana","mark":`+odd+`,"title":`+odd+`,"since":"2026-11-29","games":[{"game":"breakshot","matches":2}],"plan":"rack them","tickets":17}`)
+		if p, err := c.ProfileOf(t.Context(), token, "ana"); err != nil || p.Mark != "" || p.Title != "" || p.Handle != "ana" || len(p.Games) != 1 || p.Plan != "rack them" || p.Tickets == nil || *p.Tickets != 17 {
+			t.Errorf("ProfileOf with the mark and the title %s = %+v %v, want the profile with neither", odd, p, err)
+		}
+	}
+
+	// A handle, a rank or a count of another type is still no answer.
+	for call, body := range map[string]string{
+		"who":     `{"players":[{"handle":7,"game":"breakshot","where":"lobby"}]}`,
+		"scores":  `{"day":"2026-11-30","board":[{"rank":"first","handle":"ana","score":9}]}`,
+		"profile": `{"handle":"ana","since":"2026-11-29","games":[],"plan":"","tickets":"many"}`,
+		"prizes":  `{"tickets":"many","prizes":[]}`,
+		"play":    `{"token":7,"handle":"kyro"}`,
+	} {
+		c, _ := answering(t, http.StatusOK, body)
+		var err error
+		switch call {
+		case "who":
+			_, err = c.Who(t.Context(), token)
+		case "scores":
+			_, err = c.Scores(t.Context(), token, "breakshot")
+		case "profile":
+			_, err = c.ProfileOf(t.Context(), token, "ana")
+		case "prizes":
+			_, err = c.Counter(t.Context(), token)
+		case "play":
+			_, err = c.Play(t.Context(), token)
+		}
+		if !errors.Is(err, ErrNotAnswering) {
+			t.Errorf("%s answered %s = %v, want ErrNotAnswering", call, body, err)
+		}
 	}
 }

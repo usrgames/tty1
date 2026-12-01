@@ -461,11 +461,11 @@ func (a *App) playing(ctx context.Context, game string) (token, relay, uses stri
 }
 
 // marked returns a handle with the mark its player uses beside it, if they use one.
-func marked(handle, mark string) string {
+func marked(handle string, mark arcade.Symbol) string {
 	if mark == "" {
 		return handle
 	}
-	return handle + " " + mark
+	return handle + " " + string(mark)
 }
 
 // kindHeads are the headings of the kinds of prize tty1 knows; another kind is headed by its name.
@@ -537,7 +537,7 @@ func (a *App) prizes(ctx context.Context) error {
 				row(kind, d, "", "free", true)
 			}
 		}
-		row(p.Kind, p.Name, p.Shows, fmt.Sprint(p.Price), p.Yours)
+		row(p.Kind, p.Name, string(p.Shows), fmt.Sprint(p.Price), p.Yours)
 	}
 	if len(c.Prizes) == 0 {
 		fmt.Fprintln(a.Out, "The counter is empty for now.")
@@ -548,7 +548,8 @@ func (a *App) prizes(ctx context.Context) error {
 }
 
 // redeem trades the player's tickets for a prize, once they have seen what it costs and said yes:
-// a prize cannot be traded back.
+// a prize cannot be traded back. The price they saw goes with the redeem, and the arcade takes
+// that price or nothing.
 func (a *App) redeem(ctx context.Context, kind, name string) error {
 	s, err := a.mine()
 	if err != nil {
@@ -590,7 +591,7 @@ func (a *App) redeem(ctx context.Context, kind, name string) error {
 	if typed != "yes" {
 		return errors.New("Nothing was redeemed.")
 	}
-	left, err := c.Redeem(ctx, s.Token, kind, name)
+	left, err := c.Redeem(ctx, s.Token, kind, name, prize.Price)
 	switch arcade.Kind(err) {
 	case "yours":
 		return yours
@@ -598,6 +599,21 @@ func (a *App) redeem(ctx context.Context, kind, name string) error {
 		return none
 	case "short":
 		return fmt.Errorf("%s costs %s, and you no longer have them. Nothing was redeemed.", what, tickets(prize.Price))
+	case "price":
+		return fmt.Errorf("%s costs a different number of tickets now, so nothing was redeemed. tty1 prizes shows what it costs.", what)
+	}
+	// After the yes, no answer is no word that nothing happened: the call may have reached the
+	// arcade and spent the tickets, whether tty1 was stopped, cut off, or could not read what
+	// came back. Only a refusal of the arcade's own says the tickets are still there.
+	if err != nil && arcade.Kind(err) == "" {
+		why := "The arcade did not answer, so tty1"
+		switch {
+		case errors.Is(err, context.Canceled):
+			why = "tty1 was stopped before the arcade answered, so it"
+		case errors.Is(err, arcade.ErrUnreachable):
+			why = "The arcade could not be reached, so tty1"
+		}
+		return fmt.Errorf("%s cannot say whether the tickets were spent. tty1 prizes shows whether the %s is yours.", why, prizeWords(kind, name))
 	}
 	if err != nil {
 		return a.answered(err)

@@ -60,7 +60,7 @@ The session is kept in `session.json` in `tty1`'s folder, written so that only y
 
 Signed in, `tty1 who` lists the players in the arcade now and their games, and `tty1 who --hide` keeps you off it (`--show` puts you back). `tty1 profile HANDLE` shows a player's profile: since when, the games played, and their plan, the one line `tty1 plan "..."` sets. `tty1 profile` alone shows your own, with your tickets, which no one else sees. `tty1 scores breakshot` shows today's board, the ten best and your place. A player's mark, if they use one, is beside their handle in all three, and their title under it on their profile. Only signed-in players see any of it.
 
-A game never gets the session. Signed in, `tty1 run` asks the arcade for a token for playing, for 5 seconds at most, and gives the game `TTY1_PLAY` and `TTY1_RELAY`: the token opens the arcade's lobby as you and nothing else, and ends after 12 hours or when you sign out. Without one, the game plays as a guest, and a line says why.
+A game never gets the session. Signed in, `tty1 run` asks the arcade for a token for playing, for 5 seconds at most, and gives the game `TTY1_PLAY` and `TTY1_RELAY`. The token opens the arcade's lobby, posts your runs and reads the day's board as you, and does nothing else: it cannot spend your tickets or change your account. It ends after 12 hours or when you sign out. Without one, the game plays as a guest, and a line says why.
 
 ## The prize counter
 

@@ -69,13 +69,14 @@ var (
 	playShape = regexp.MustCompile(`^p1\.[A-Za-z0-9_-]{54}\.[A-Za-z0-9_-]{43}$`)
 )
 
-// Play is a token for playing: what a game is handed in place of the session's token, which
-// opens the arcade's lobby as the player and does nothing else. Uses is the prize the player uses
+// Play is a token for playing: what a game is handed in place of the session's token. It opens
+// the arcade's lobby, posts the player's runs and reads the day's board as the player, and does
+// nothing else: it cannot spend tickets or change the account. Uses is the prize the player uses
 // of each kind, a kind's default among them, for the game to draw.
 type Play struct {
-	Token  string            `json:"token"`
-	Handle string            `json:"handle"`
-	Uses   map[string]string `json:"uses"`
+	Token  string `json:"token"`
+	Handle string `json:"handle"`
+	Uses   Pairs  `json:"uses"`
 }
 
 // Play asks for a token for playing, for the session of token.
@@ -87,7 +88,6 @@ func (c Client) Play(ctx context.Context, token string) (Play, error) {
 	if !playShape.MatchString(p.Token) || !Handle(p.Handle) {
 		return Play{}, ErrNotAnswering
 	}
-	p.Uses = named(p.Uses)
 	return p, nil
 }
 
@@ -260,7 +260,7 @@ var gameShape = regexp.MustCompile(`^[a-z][a-z0-9]{0,39}$`)
 // playing.
 type Present struct {
 	Handle string `json:"handle"`
-	Mark   string `json:"mark"` // the mark they use, if tty1 prints it
+	Mark   Symbol `json:"mark"` // the mark they use, if tty1 prints it
 	Game   string `json:"game"`
 	Where  string `json:"where"` // lobby or playing
 }
@@ -273,11 +273,10 @@ func (c Client) Who(ctx context.Context, token string) ([]Present, error) {
 	if err := c.call(ctx, http.MethodGet, "/v2/who", token, nil, &a); err != nil {
 		return nil, err
 	}
-	for i, p := range a.Players {
+	for _, p := range a.Players {
 		if !Handle(p.Handle) || !gameShape.MatchString(p.Game) || p.Where != "lobby" && p.Where != "playing" {
 			return nil, ErrNotAnswering
 		}
-		a.Players[i].Mark = Mark(p.Mark)
 	}
 	return a.Players, nil
 }
@@ -286,8 +285,8 @@ func (c Client) Who(ctx context.Context, token string) ([]Present, error) {
 // games played, and the plan, and on the player's own profile alone their tickets.
 type Profile struct {
 	Handle string `json:"handle"`
-	Mark   string `json:"mark"`
-	Title  string `json:"title"`
+	Mark   Symbol `json:"mark"`
+	Title  Words  `json:"title"`
 	Since  string `json:"since"`
 	Games  []struct {
 		Game    string `json:"game"`
@@ -314,10 +313,6 @@ func (c Client) ProfileOf(ctx context.Context, token, handle string) (Profile, e
 			return Profile{}, ErrNotAnswering
 		}
 	}
-	p.Mark = Mark(p.Mark)
-	if !wordsShape.MatchString(p.Title) {
-		p.Title = "" // a title is lowercase words, and anything else is shown as none
-	}
 	return p, nil
 }
 
@@ -326,7 +321,7 @@ type Placing struct {
 	Rank   int    `json:"rank"`
 	Handle string `json:"handle"`
 	Score  int    `json:"score"`
-	Mark   string `json:"mark"`
+	Mark   Symbol `json:"mark"`
 }
 
 // Board is a game's board of today: its day, the best places, and the asking player's own, if
@@ -347,14 +342,10 @@ func (c Client) Scores(ctx context.Context, token, game string) (Board, error) {
 	if !dateShape.MatchString(b.Day) || b.You != nil && !placed(*b.You) {
 		return Board{}, ErrNotAnswering
 	}
-	for i, p := range b.Board {
+	for _, p := range b.Board {
 		if !placed(p) {
 			return Board{}, ErrNotAnswering
 		}
-		b.Board[i].Mark = Mark(p.Mark)
-	}
-	if b.You != nil {
-		b.You.Mark = Mark(b.You.Mark)
 	}
 	return b, nil
 }
@@ -372,7 +363,8 @@ func (c Client) SetHidden(ctx context.Context, token string, hidden bool) error 
 // The prize counter: tickets are redeemed for prizes, and a player uses one of each kind, or the
 // kind's default. What the arcade says of prizes is held to shapes as the rest is, but what tty1
 // does not know is left out and never an error, so that the arcade's stock can grow without a new
-// tty1: a prize or a use tty1 cannot name, a mark it does not print, a title that is not words.
+// tty1: a prize or a use tty1 cannot name, a mark it does not print, a title that is not words,
+// and any of them sent as another type than tty1 reads, a price in words or a mark as a number.
 
 var (
 	kindShape  = regexp.MustCompile(`^[a-z]{1,16}$`)
@@ -385,12 +377,39 @@ var (
 // be put beside a name, and a new mark from within it needs no new tty1.
 const marks = "•♠♣♥♦♪★☼☺☻♫►◄▲▼◆◇○●■□☆"
 
-// Mark returns s if it is a mark tty1 prints beside a handle, and nothing otherwise.
+// Mark returns s if it is a mark tty1 prints beside a handle, and nothing otherwise. It is one
+// whole symbol of the list: a byte or two of one is found in the list too, and is no mark.
 func Mark(s string) string {
-	if utf8.RuneCountInString(s) != 1 || !strings.Contains(marks, s) {
+	r, size := utf8.DecodeRuneInString(s)
+	if r == utf8.RuneError || size != len(s) || !strings.ContainsRune(marks, r) {
 		return ""
 	}
 	return s
+}
+
+// Symbol is a mark as an answer gives it: one tty1 prints, or none. Whatever else the arcade
+// sends in a mark's place, of any type, reads as none and never as an error, so that the row or
+// the profile it is on still reads.
+type Symbol string
+
+func (s *Symbol) UnmarshalJSON(data []byte) error {
+	var sent string
+	_ = json.Unmarshal(data, &sent) // anything but a string leaves it empty, which is no mark
+	*s = Symbol(Mark(sent))
+	return nil
+}
+
+// Words is a title as an answer gives it: lowercase words, or none, read as a Symbol is.
+type Words string
+
+func (w *Words) UnmarshalJSON(data []byte) error {
+	var sent string
+	_ = json.Unmarshal(data, &sent)
+	if !wordsShape.MatchString(sent) {
+		sent = ""
+	}
+	*w = Words(sent)
+	return nil
 }
 
 // Named reports whether kind and name have the shapes of a prize's: what tty1 will put in a call.
@@ -398,15 +417,21 @@ func Named(kind, name string) bool {
 	return kindShape.MatchString(kind) && prizeShape.MatchString(name)
 }
 
-// named returns the pairs of a kind and a prize's name in m, without any that is not shaped as one.
-func named(m map[string]string) map[string]string {
-	out := make(map[string]string, len(m))
-	for kind, name := range m {
-		if Named(kind, name) {
-			out[kind] = name
+// Pairs are prizes by kind, as an answer gives them: what a player uses of each kind, or each
+// kind's default. A pair that is not a kind and a prize's name, of whatever type, is left out and
+// never an error, and so are all of them if what was sent is no set of pairs.
+type Pairs map[string]string
+
+func (p *Pairs) UnmarshalJSON(data []byte) error {
+	var sent map[string]any
+	_ = json.Unmarshal(data, &sent) // anything but pairs leaves none
+	*p = Pairs{}
+	for kind, name := range sent {
+		if name, ok := name.(string); ok && Named(kind, name) {
+			(*p)[kind] = name
 		}
 	}
-	return out
+	return nil
 }
 
 // Prize is a prize on the counter: its kind and name, its price in tickets, the symbol it shows
@@ -416,7 +441,7 @@ type Prize struct {
 	Kind  string `json:"kind"`
 	Name  string `json:"name"`
 	Price int    `json:"price"`
-	Shows string `json:"shows"`
+	Shows Symbol `json:"shows"`
 	Game  string `json:"game"`
 	Yours bool   `json:"yours"`
 }
@@ -424,28 +449,36 @@ type Prize struct {
 // Counter is the prize counter as a player sees it: their tickets, the prizes in the arcade's
 // order, each kind's default, and what they use of each kind.
 type Counter struct {
-	Tickets  int               `json:"tickets"`
-	Prizes   []Prize           `json:"prizes"`
-	Defaults map[string]string `json:"defaults"`
-	Uses     map[string]string `json:"uses"`
+	Tickets  int
+	Prizes   []Prize
+	Defaults Pairs
+	Uses     Pairs
 }
 
 // Counter returns the prize counter, for a session's player.
 func (c Client) Counter(ctx context.Context, token string) (Counter, error) {
-	var got Counter
+	var got struct {
+		Tickets  int               `json:"tickets"`
+		Prizes   []json.RawMessage `json:"prizes"`
+		Defaults Pairs             `json:"defaults"`
+		Uses     Pairs             `json:"uses"`
+	}
 	if err := c.call(ctx, http.MethodGet, "/v2/prizes", token, nil, &got); err != nil {
 		return Counter{}, err
 	}
 	if got.Tickets < 0 {
 		return Counter{}, ErrNotAnswering
 	}
-	out := Counter{Tickets: got.Tickets, Defaults: named(got.Defaults), Uses: named(got.Uses)}
-	for _, p := range got.Prizes {
-		if !Named(p.Kind, p.Name) || p.Price < 1 || p.Game != "" && !gameShape.MatchString(p.Game) {
+	out := Counter{Tickets: got.Tickets, Defaults: got.Defaults, Uses: got.Uses}
+	for _, sent := range got.Prizes {
+		// Read one by one: a prize that does not read, as one priced in words, is left out like
+		// one tty1 cannot name, and the rest of the counter still reads.
+		var p Prize
+		if json.Unmarshal(sent, &p) != nil || !Named(p.Kind, p.Name) || p.Price < 1 || p.Game != "" && !gameShape.MatchString(p.Game) {
 			continue
 		}
 		// Only a mark's symbol is printed; a title is told by its name.
-		if p.Shows = Mark(p.Shows); p.Kind != "mark" {
+		if p.Kind != "mark" {
 			p.Shows = ""
 		}
 		out.Prizes = append(out.Prizes, p)
@@ -457,15 +490,17 @@ func (c Client) Counter(ctx context.Context, token string) (Counter, error) {
 // nothing but a kind and a name of their shapes goes into a call's address.
 var noPrize = &Error{Kind: "no-prize", Words: "the counter has no such prize"}
 
-// Redeem trades a session's player's tickets for a prize, and returns the tickets left.
-func (c Client) Redeem(ctx context.Context, token, kind, name string) (int, error) {
+// Redeem trades a session's player's tickets for a prize, and returns the tickets left. price is
+// what the player was told it costs: the arcade refuses, as of kind price, a redeem whose price
+// is not the prize's, so that no more is taken than a yes was given for.
+func (c Client) Redeem(ctx context.Context, token, kind, name string, price int) (int, error) {
 	if !Named(kind, name) {
 		return 0, noPrize
 	}
 	var a struct {
 		Tickets *int `json:"tickets"`
 	}
-	if err := c.call(ctx, http.MethodPost, "/v2/prizes/"+kind+"/"+name, token, nil, &a); err != nil {
+	if err := c.call(ctx, http.MethodPost, "/v2/prizes/"+kind+"/"+name, token, map[string]int{"price": price}, &a); err != nil {
 		return 0, err
 	}
 	if a.Tickets == nil || *a.Tickets < 0 {

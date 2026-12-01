@@ -68,6 +68,22 @@ func TestThePageNamesEveryCommandTheHelpNames(t *testing.T) {
 	}
 }
 
+// What a token for playing may do is said to players twice, in the README and in the manual page,
+// and in the same words: all of what it does, and that it cannot spend or change an account.
+func TestTheTokenForPlayingIsSaidToDoWhatItDoes(t *testing.T) {
+	const does = "opens the arcade's lobby, posts your runs and reads the day's board as you, and does nothing else: it cannot spend your tickets or change your account."
+	readme, err := os.ReadFile("README.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, text := range map[string]string{"README.md": string(readme), "man/tty1.1": string(manual)} {
+		// A sentence runs over lines in the page's source, and over none in the README.
+		if !strings.Contains(strings.Join(strings.Fields(text), " "), does) {
+			t.Errorf("%s: wanted it to say that a token for playing %s", name, does)
+		}
+	}
+}
+
 // The real program shows the page that is built into it: with a stand-in man first on the PATH,
 // `tty1 man` hands it a file that holds man/tty1.1 as it is in this repository.
 func TestTheRealProgramCarriesItsPage(t *testing.T) {
