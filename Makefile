@@ -1,4 +1,4 @@
-.PHONY: check fmtcheck test vet mancheck fuzz
+.PHONY: check fmtcheck test vet lint mancheck fuzz
 
 # Everything CI runs.
 check: fmtcheck test vet mancheck
@@ -11,9 +11,10 @@ fmtcheck:
 
 # The race detector needs cgo; run `make test RACE=` where there is no C compiler.
 RACE ?= -race
+TESTFLAGS ?=
 test:
 	@echo "Testing..."
-	go test $(RACE) ./...
+	go test $(RACE) $(TESTFLAGS) ./...
 
 # The 32-bit build is vetted too: the reading of signatures is all lengths and offsets, and a
 # sum that fits in 64 bits can wrap in 32.
@@ -21,6 +22,13 @@ vet:
 	@echo "Vetting..."
 	go vet ./...
 	GOOS=linux GOARCH=386 go vet ./...
+
+# Pinned, so that a new release cannot turn CI red by itself. It is not part of check because it
+# needs the network the first time.
+STATICCHECK ?= honnef.co/go/tools/cmd/staticcheck@2026.2.2
+lint:
+	@echo "Linting..."
+	go run $(STATICCHECK) ./...
 
 # The manual page has to format without a warning. mandoc is on every Mac; where there is none
 # this says so and passes, and the release's build formats the page for real.
