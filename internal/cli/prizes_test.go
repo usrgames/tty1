@@ -368,7 +368,7 @@ func TestMarksAndTitlesShowWhereAPlayerDoes(t *testing.T) {
 	// A mark tty1 does not print is no mark: a two-cell picture, an escape, two symbols, a
 	// symbol outside its list, a letter, and what is no string at all. The board prints, and
 	// your row is still yours.
-	for _, odd := range []any{"🎱", "\x1b[2J", "♠♠", "→", "x", " ", "‮", 7, true, []string{"♠"}, map[string]string{"mark": "♠"}} {
+	for _, odd := range []any{"🎱", "\x1b[2J", "♠♠", "→", "x", " ", "\u202e", 7, true, []string{"♠"}, map[string]string{"mark": "♠"}} {
 		f.set(func() {
 			f.board = map[string]any{"day": "2026-12-01", "board": []any{place(1, "ana", 9, odd), place(2, "kyro", 10, odd)}, "you": place(2, "kyro", 10, odd)}
 		})

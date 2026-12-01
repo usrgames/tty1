@@ -46,7 +46,7 @@ func TestCleanLeavesWordsAndNothingATerminalActsOn(t *testing.T) {
 		"del\x7f":                     "del",
 		"csi\u009b31m":                "csi31m",          // one character that starts a command, above 0x7f
 		"title\u009d0;owned\u009c":    "title0;owned",    // a title for the window
-		"backwards‮, ⁦":               "backwards, ",     // text turned around
+		"backwards\u202e, \u2066":     "backwards, ",     // text turned around
 		"line , paragraph ":           "line, paragraph", // a line's end by another name
 		"a byte alone \x9b":           "a byte alone �",  // not a character at all: shown as one that is
 	} {
