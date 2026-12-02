@@ -484,11 +484,27 @@ func TestLogoutWithTheArcadeGoneForgetsTheSessionAllTheSame(t *testing.T) {
 	w.answers("player@example.com", "123456", "kyro")
 	w.run("login")
 	f.srv.Close()
-	if status, out, _ := w.run("logout"); status != 0 || out != "Signed out here; the arcade could not be told, so the session ends by itself after 180 days unused.\n" {
+	if status, out, _ := w.run("logout"); status != 0 || out != "Signed out here. The arcade could not be reached, so tty1 cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused.\n" {
 		t.Errorf("logout with the arcade gone = %d %q", status, out)
 	}
 	if _, ok := w.session(); ok {
 		t.Error("the session was kept")
+	}
+}
+
+// A refusal of the arcade's own says the session was not ended there.
+func TestLogoutTheArcadeRefusedSaysItCouldNotBeTold(t *testing.T) {
+	w, f := signedInAs(t, "kyro")
+	f.set(func() {
+		f.around = func(rw http.ResponseWriter, r *http.Request, arcade http.HandlerFunc) {
+			refuse(rw, http.StatusTooManyRequests, "busy", "sign-in is busy; try again in a minute")
+		}
+	})
+	if status, out, _ := w.run("logout"); status != 0 || out != "Signed out here; the arcade could not be told, so the session ends by itself after 180 days unused.\n" {
+		t.Errorf("logout the arcade refused = %d %q", status, out)
+	}
+	if _, ok := w.session(); ok || len(f.tokens) != 1 {
+		t.Errorf("after a refused logout: a session kept here %v, sessions at the arcade %d; want none here and one there", ok, len(f.tokens))
 	}
 }
 
@@ -621,6 +637,163 @@ func TestCtrlCOrTheEndOfTheInputAtAQuestionStops(t *testing.T) {
 	w.app.In, w.app.prompter = strings.NewReader("player@example.com\n"), nil
 	if status, _, errs := w.run("login"); status != 1 || errs != "Nothing was done.\n" {
 		t.Errorf("login with the input ended before the code = %d %q", status, errs)
+	}
+}
+
+// Stopped at its question, account delete has asked the arcade nothing, so nothing was done.
+func TestAccountDeleteStoppedAtItsQuestionDoesNothing(t *testing.T) {
+	w, f := signedInAs(t, "kyro")
+	r, pw := io.Pipe()
+	t.Cleanup(func() { pw.Close() })
+	w.app.In, w.app.prompter = r, nil
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	w.err.Reset()
+	if status := w.app.Run(ctx, []string{"account", "delete"}); status != 1 || w.err.String() != "Nothing was done.\n" {
+		t.Errorf("account delete left with Ctrl-C at its question = %d %q", status, w.err.String())
+	}
+	w.app.In, w.app.prompter = strings.NewReader(""), nil
+	if status, _, errs := w.run("account", "delete"); status != 1 || errs != "Nothing was done.\n" {
+		t.Errorf("account delete with the input ended at its question = %d %q", status, errs)
+	}
+	f.set(func() {
+		if slices.Contains(f.calls, "DELETE /v2/account") || f.accounts[me] != "kyro" {
+			t.Errorf("the arcade was asked %v and holds the account: %q; want no delete asked for", f.calls, f.accounts[me])
+		}
+	})
+}
+
+// Once a call that changes something has gone out, tty1 never says that nothing happened unless
+// the arcade said so: it says it cannot tell, and names what shows what is true, which then does.
+// In the first three ways the arcade did what was asked and its answer was lost; in the last two
+// it never did.
+func TestAfterTheCallNoAnswerIsNotNothingDone(t *testing.T) {
+	type lost func(w http.ResponseWriter, r *http.Request, stop func())
+	held := func(w http.ResponseWriter, r *http.Request, stop func()) {
+		stop()
+		// The answer is held back until tty1 has hung up, so that it cannot come first.
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+	}
+	cut := func(http.ResponseWriter, *http.Request, func()) { panic(http.ErrAbortHandler) }
+	edge := func(w http.ResponseWriter, r *http.Request, stop func()) {
+		w.WriteHeader(http.StatusGatewayTimeout)
+		io.WriteString(w, "<!DOCTYPE html><p>Error code: 503</p>")
+	}
+	ways := []struct {
+		what string
+		done bool
+		lost lost // nil for an arcade that is down
+		why  string
+	}{
+		{"tty1 stopped while the answer was on its way", true, held, "tty1 was stopped before the arcade answered, so it"},
+		{"the line cut before the answer", true, cut, "The arcade could not be reached, so tty1"},
+		{"the page DigitalOcean's edge shows in the answer's place", true, edge, "The arcade did not answer, so tty1"},
+		{"the line cut before the arcade had the call", false, cut, "The arcade could not be reached, so tty1"},
+		{"the arcade down", false, nil, "The arcade could not be reached, so tty1"},
+	}
+	commands := []struct {
+		args   []string
+		before func(f *fakeArcade)
+		said   string // after the why
+		// shows checks that what the command pointed at says what is true, for an arcade that is up.
+		shows func(w *world, done bool) error
+	}{
+		{[]string{"account", "delete"}, nil, " cannot say whether the account kyro was deleted. tty1 whoami shows whether it is still there.\n", func(w *world, done bool) error {
+			status, out, errs := w.run("whoami")
+			if done && (status != 1 || errs != "The session ended, so no one is signed in now. tty1 login signs you in.\n") || !done && (status != 0 || out != "kyro\n") {
+				return fmt.Errorf("whoami = %d %q %q", status, out, errs)
+			}
+			return nil
+		}},
+		{[]string{"use", "felt", "blue"}, func(f *fakeArcade) { f.owned[me] = map[string]bool{"felt blue": true} }, " cannot say whether your felt changed. tty1 prizes shows what you use.\n", func(w *world, done bool) error {
+			_, out, _ := w.run("prizes")
+			if strings.Contains(out, "400  yours, in use\n") != done || !strings.Contains(out, "400  yours") {
+				return fmt.Errorf("prizes = %q", out)
+			}
+			return nil
+		}},
+		{[]string{"plan", "practising the break"}, nil, " cannot say whether your plan changed. tty1 plan shows what it is now.\n", func(w *world, done bool) error {
+			want := "You have no plan. tty1 plan \"...\" sets one.\n"
+			if done {
+				want = "practising the break\n"
+			}
+			if _, out, _ := w.run("plan"); out != want {
+				return fmt.Errorf("plan = %q, want %q", out, want)
+			}
+			return nil
+		}},
+		{[]string{"who", "--hide"}, nil, " cannot say whether you are hidden from tty1 who. tty1 who --hide again makes sure.\n", nil},
+		{[]string{"who", "--show"}, func(f *fakeArcade) { f.hidden[me] = true }, " cannot say whether you show in tty1 who. tty1 who --show again makes sure.\n", nil},
+		{[]string{"logout"}, nil, " cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused.\n", nil},
+	}
+	for _, c := range commands {
+		for _, way := range ways {
+			name := strings.Join(c.args, " ") + ", " + way.what
+			w, f := signedInAs(t, "kyro")
+			ctx, stop := context.WithCancel(context.Background())
+			f.set(func() {
+				if c.before != nil {
+					c.before(f)
+				}
+				f.around = func(rw http.ResponseWriter, r *http.Request, arcade http.HandlerFunc) {
+					if r.Method == http.MethodGet {
+						arcade(rw, r)
+						return
+					}
+					if way.done {
+						arcade(httptest.NewRecorder(), r) // the arcade does it, and its answer goes nowhere
+					}
+					way.lost(rw, r, stop)
+				}
+			})
+			if way.lost == nil {
+				f.srv.Close()
+			}
+			w.answers("kyro") // the handle, typed at account delete's question
+			w.out.Reset()
+			w.err.Reset()
+			status := w.app.Run(ctx, c.args)
+			stop()
+			said, wantStatus, want := w.err.String(), 1, way.why+c.said
+			if c.args[0] == "logout" {
+				// Signed out here all the same, which is what was asked: said on the output, as done.
+				said, wantStatus, want = w.out.String(), 0, "Signed out here. "+want
+				if _, ok := w.session(); ok {
+					t.Errorf("%s: the session was kept here", name)
+				}
+			}
+			if status != wantStatus || said != want {
+				t.Errorf("%s = %d %q, want %d %q", name, status, said, wantStatus, want)
+			}
+			if way.lost == nil {
+				continue
+			}
+			hide := len(c.args) > 1 && c.args[1] == "--hide"
+			f.set(func() {
+				f.around = nil
+				// Each who starts the other way round from what it asks for.
+				if c.args[0] == "who" && (f.hidden[me] == hide) != way.done {
+					t.Errorf("%s: the arcade holds hidden %v; the test wants the call done: %v", name, f.hidden[me], way.done)
+				}
+				if c.args[0] == "logout" && (len(f.tokens) == 0) != way.done {
+					t.Errorf("%s: the arcade holds %d sessions; the test wants the call done: %v", name, len(f.tokens), way.done)
+				}
+			})
+			if c.shows != nil {
+				if err := c.shows(w, way.done); err != nil {
+					t.Errorf("%s, then: %v", name, err)
+				}
+			}
+			if c.args[0] == "who" {
+				// Asking again makes sure, as said.
+				if status, _, errs := w.run(c.args...); status != 0 || f.hidden[me] != hide {
+					t.Errorf("%s, then %v again = %d %q, and the arcade holds hidden %v", name, c.args, status, errs, f.hidden[me])
+				}
+			}
+		}
 	}
 }
 

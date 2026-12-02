@@ -222,7 +222,13 @@ func (a *App) who(ctx context.Context, flag string) error {
 	c := a.client(s.Relay)
 	if flag != "" {
 		if err := c.SetHidden(ctx, s.Token, flag == "--hide"); err != nil {
-			return a.answered(err)
+			// Nothing shows a player whether they are hidden, but asking again is safe: it sets
+			// the choice, it does not flip it.
+			whether := "you are hidden from tty1 who"
+			if flag == "--show" {
+				whether = "you show in tty1 who"
+			}
+			return a.changed(err, whether, "tty1 who "+flag+" again makes sure.")
 		}
 		if flag == "--hide" {
 			fmt.Fprintln(a.Out, "You are hidden from tty1 who.")
@@ -358,7 +364,7 @@ func (a *App) plan(ctx context.Context, text []string) error {
 		return nil
 	}
 	if err := c.SetPlan(ctx, s.Token, text[0]); err != nil {
-		return a.answered(err)
+		return a.changed(err, "your plan changed", "tty1 plan shows what it is now.")
 	}
 	if strings.TrimSpace(text[0]) == "" {
 		fmt.Fprintln(a.Out, "Your plan is cleared.")
@@ -382,11 +388,15 @@ func (a *App) logout(ctx context.Context) error {
 	if err := arcade.Remove(a.Shelf.Session()); err != nil {
 		return err
 	}
-	if told != nil && arcade.Kind(told) != "session" {
+	switch {
+	case told == nil || arcade.Kind(told) == "session":
+		fmt.Fprintln(a.Out, "Signed out.")
+	case arcade.Kind(told) != "":
 		fmt.Fprintln(a.Out, "Signed out here; the arcade could not be told, so the session ends by itself after 180 days unused.")
-		return nil
+	default:
+		// With the session forgotten here, no command can ask the arcade about it any more.
+		fmt.Fprintln(a.Out, "Signed out here.", a.changed(told, "the session ended at the arcade too", "If not, it ends by itself after 180 days unused."))
 	}
-	fmt.Fprintln(a.Out, "Signed out.")
 	return nil
 }
 
@@ -414,7 +424,7 @@ func (a *App) deleteAccount(ctx context.Context) error {
 		return errors.New("The session ended, so nothing was deleted. tty1 login, then tty1 account delete.")
 	}
 	if err != nil {
-		return a.refused(err)
+		return a.changed(err, "the account "+s.Handle+" was deleted", "tty1 whoami shows whether it is still there.")
 	}
 	if err := arcade.Remove(a.Shelf.Session()); err != nil {
 		return err
@@ -430,6 +440,24 @@ func (a *App) refused(err error) error {
 		return errStopped
 	}
 	return errors.New(said(err))
+}
+
+// changed turns what a call that changes something at the arcade came to, when it was not done,
+// into what to print. Only a refusal of the arcade's own says that nothing was done. With none,
+// the call may have reached the arcade and been done, whether tty1 was stopped, cut off, or could
+// not read what came back: tty1 says it cannot say whether, and look says how to find out.
+func (a *App) changed(err error, whether, look string) error {
+	if arcade.Kind(err) != "" {
+		return a.answered(err)
+	}
+	why := "The arcade did not answer, so tty1"
+	switch {
+	case errors.Is(err, context.Canceled):
+		why = "tty1 was stopped before the arcade answered, so it"
+	case errors.Is(err, arcade.ErrUnreachable):
+		why = "The arcade could not be reached, so tty1"
+	}
+	return fmt.Errorf("%s cannot say whether %s. %s", why, whether, look)
 }
 
 // playing asks the arcade for a token for playing, for a game about to run, if a player is signed
@@ -611,21 +639,8 @@ func (a *App) redeem(ctx context.Context, kind, name string) error {
 	case "price":
 		return fmt.Errorf("%s costs a different number of tickets now, so nothing was redeemed. tty1 prizes shows what it costs.", what)
 	}
-	// After the yes, no answer is no word that nothing happened: the call may have reached the
-	// arcade and spent the tickets, whether tty1 was stopped, cut off, or could not read what
-	// came back. Only a refusal of the arcade's own says the tickets are still there.
-	if err != nil && arcade.Kind(err) == "" {
-		why := "The arcade did not answer, so tty1"
-		switch {
-		case errors.Is(err, context.Canceled):
-			why = "tty1 was stopped before the arcade answered, so it"
-		case errors.Is(err, arcade.ErrUnreachable):
-			why = "The arcade could not be reached, so tty1"
-		}
-		return fmt.Errorf("%s cannot say whether the tickets were spent. tty1 prizes shows whether the %s is yours.", why, prizeWords(kind, name))
-	}
 	if err != nil {
-		return a.answered(err)
+		return a.changed(err, "the tickets were spent", "tty1 prizes shows whether the "+prizeWords(kind, name)+" is yours.")
 	}
 	fmt.Fprintf(a.Out, "%s is yours. %s left.\n", what, sentence(tickets(left)))
 	return nil
@@ -645,7 +660,7 @@ func (a *App) use(ctx context.Context, kind, name string) error {
 		return fmt.Errorf("The counter has no %s named %s. tty1 prizes lists them.", kind, name)
 	}
 	if err != nil {
-		return a.answered(err)
+		return a.changed(err, "your "+kind+" changed", "tty1 prizes shows what you use.")
 	}
 	words := strings.ReplaceAll(name, "-", " ")
 	switch {
