@@ -115,7 +115,7 @@ func (a *App) login(ctx context.Context) error {
 		return errors.New("An email is needed to sign in. Nothing was done.")
 	}
 	if err := c.Login(ctx, email); err != nil {
-		return a.refused(err)
+		return a.changed(err, "a code was sent", "tty1 login asks for a new one.")
 	}
 	fmt.Fprintf(a.Out, "A code is on its way to %s. It is good for 10 minutes.\n", Clean(email))
 
@@ -134,7 +134,8 @@ func (a *App) login(ctx context.Context) error {
 			return fmt.Errorf("%s tty1 login asks for one.", said(err))
 		}
 		if err != nil {
-			return a.refused(err)
+			// A code that worked is used up, and a session it made is never kept here.
+			return a.changed(err, "the code worked", "tty1 login asks for a new one.")
 		}
 		break
 	}
@@ -160,7 +161,7 @@ func (a *App) login(ctx context.Context) error {
 				return fmt.Errorf("%s tty1 login starts again.", said(err))
 			}
 			if err != nil {
-				return a.refused(err)
+				return a.changed(err, "the account "+handle+" was created", "tty1 login signs you in to it if it was.")
 			}
 			break
 		}
