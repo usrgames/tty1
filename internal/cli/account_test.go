@@ -614,7 +614,7 @@ func TestTheEdgesPageIsNoAnswer(t *testing.T) {
 	w, f := signingIn(t)
 	f.broken = true
 	w.answers("player@example.com")
-	if status, _, errs := w.run("login"); status != 1 || errs != "The arcade's sign-in is not answering; try again later.\n" {
+	if status, _, errs := w.run("login"); status != 1 || errs != "The arcade did not answer, so tty1 cannot say whether a code was sent. tty1 login asks for a new one.\n" {
 		t.Errorf("login with the arcade's sign-in down = %d %q", status, errs)
 	}
 }
@@ -792,6 +792,156 @@ func TestAfterTheCallNoAnswerIsNotNothingDone(t *testing.T) {
 				if status, _, errs := w.run(c.args...); status != 0 || f.hidden[me] != hide {
 					t.Errorf("%s, then %v again = %d %q, and the arcade holds hidden %v", name, c.args, status, errs, f.hidden[me])
 				}
+			}
+		}
+	}
+}
+
+// stopsAt is tty1's output, which stops it as Ctrl-C does the moment it asks question.
+type stopsAt struct {
+	io.Writer
+	question string
+	stop     func()
+}
+
+func (s stopsAt) Write(p []byte) (int, error) {
+	if strings.Contains(string(p), s.question) {
+		s.stop()
+	}
+	return s.Writer.Write(p)
+}
+
+// Stopped at any of login's questions, tty1 has no call on the way and asks for nothing more, so
+// nothing was done.
+func TestLoginStoppedAtAQuestionDoesNothing(t *testing.T) {
+	for _, c := range []struct {
+		question string
+		typed    []string // the answers to the questions before it
+		calls    []string // what the arcade was asked before it
+	}{
+		{"Email:", nil, nil},
+		{"Code:", []string{me}, []string{"POST /v2/login"}},
+		{"Handle:", []string{me, "123456"}, []string{"POST /v2/login", "POST /v2/login/code"}},
+	} {
+		w, f := signingIn(t)
+		r, pw := io.Pipe()
+		t.Cleanup(func() { pw.Close() })
+		go func() {
+			for _, line := range c.typed {
+				io.WriteString(pw, line+"\n")
+			}
+		}()
+		ctx, stop := context.WithCancel(context.Background())
+		w.app.In, w.app.prompter = r, nil
+		w.app.Out = stopsAt{&w.out, c.question, stop}
+		w.err.Reset()
+		if status := w.app.Run(ctx, []string{"login"}); status != 1 || w.err.String() != "Nothing was done.\n" {
+			t.Errorf("login stopped at %s = %d %q, want 1 and nothing done", c.question, status, w.err.String())
+		}
+		stop()
+		f.set(func() {
+			if !slices.Equal(f.calls, c.calls) {
+				t.Errorf("login stopped at %s asked the arcade %v, want %v", c.question, f.calls, c.calls)
+			}
+		})
+	}
+}
+
+// Once one of login's calls has gone out, tty1 never says that nothing happened unless the arcade
+// said so: it says what it cannot tell, and that tty1 login starts again, which then signs the
+// player in. In the first three ways the arcade did what was asked and its answer was lost; in the
+// last two it never did.
+func TestLoginAfterACallNoAnswerIsNotNothingDone(t *testing.T) {
+	type lost func(w http.ResponseWriter, r *http.Request, stop func())
+	held := func(w http.ResponseWriter, r *http.Request, stop func()) {
+		stop()
+		// The answer is held back until tty1 has hung up, so that it cannot come first.
+		select {
+		case <-r.Context().Done():
+		case <-time.After(10 * time.Second):
+		}
+	}
+	cut := func(http.ResponseWriter, *http.Request, func()) { panic(http.ErrAbortHandler) }
+	edge := func(w http.ResponseWriter, r *http.Request, stop func()) {
+		w.WriteHeader(http.StatusGatewayTimeout)
+		io.WriteString(w, "<!DOCTYPE html><p>Error code: 503</p>")
+	}
+	ways := []struct {
+		what string
+		done bool
+		lost lost // nil for an arcade that is down from the start
+		why  string
+	}{
+		{"tty1 stopped while the answer was on its way", true, held, "tty1 was stopped before the arcade answered, so it"},
+		{"the line cut before the answer", true, cut, "The arcade could not be reached, so tty1"},
+		{"the page DigitalOcean's edge shows in the answer's place", true, edge, "The arcade did not answer, so tty1"},
+		{"the line cut before the arcade had the call", false, cut, "The arcade could not be reached, so tty1"},
+		{"the arcade down", false, nil, "The arcade could not be reached, so tty1"},
+	}
+	calls := []struct {
+		call    string // the call whose answer is lost
+		account bool   // whether the email has an account already
+		said    string // after the why
+		did     func(f *fakeArcade) bool
+	}{
+		{"POST /v2/login", false, " cannot say whether a code was sent. tty1 login asks for a new one.\n",
+			func(f *fakeArcade) bool { return f.code != "" }},
+		{"POST /v2/login/code", true, " cannot say whether the code worked. tty1 login asks for a new one.\n",
+			func(f *fakeArcade) bool { return len(f.tokens) == 1 }}, // a session never kept here
+		{"POST /v2/account", false, " cannot say whether the account kyro was created. tty1 login signs you in to it if it was.\n",
+			func(f *fakeArcade) bool { return f.accounts[me] == "kyro" }},
+	}
+	for i, c := range calls {
+		for _, way := range ways {
+			if way.lost == nil && i > 0 {
+				continue // an arcade down from the start never gets past the first call
+			}
+			name := c.call + ", " + way.what
+			w, f := signingIn(t)
+			ctx, stop := context.WithCancel(context.Background())
+			f.set(func() {
+				if c.account {
+					f.accounts[me] = "kyro"
+				}
+				f.around = func(rw http.ResponseWriter, r *http.Request, arcade http.HandlerFunc) {
+					if r.Method+" "+r.URL.Path != c.call {
+						arcade(rw, r)
+						return
+					}
+					if way.done {
+						arcade(httptest.NewRecorder(), r) // the arcade does it, and its answer goes nowhere
+					}
+					way.lost(rw, r, stop)
+				}
+			})
+			if way.lost == nil {
+				f.srv.Close()
+			}
+			w.answers(me, "123456", "kyro")
+			w.out.Reset()
+			w.err.Reset()
+			status := w.app.Run(ctx, []string{"login"})
+			stop()
+			if want := way.why + c.said; status != 1 || w.err.String() != want {
+				t.Errorf("%s: login = %d %q, want 1 %q", name, status, w.err.String(), want)
+			}
+			if _, ok := w.session(); ok {
+				t.Errorf("%s: a session was kept", name)
+			}
+			if way.lost == nil {
+				continue
+			}
+			f.set(func() {
+				f.around = nil
+				if c.did(f) != way.done {
+					t.Errorf("%s: the arcade did what was asked: %v; the test wants %v", name, c.did(f), way.done)
+				}
+			})
+			// tty1 login, as said, signs the player in, into the account if it was created.
+			w.answers(me, "123456", "kyro")
+			has := c.account || c.call == "POST /v2/account" && way.done
+			if status, out, errs := w.run("login"); status != 0 || !strings.HasSuffix(out, "Signed in as kyro.\n") || strings.Contains(out, "Handle:") == has {
+				t.Errorf("%s, then login = %d %q %q; the account was there: %v", name, status, out, errs, has)
 			}
 		}
 	}
