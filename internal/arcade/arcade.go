@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -367,6 +368,51 @@ func (c Client) Scores(ctx context.Context, token, game string) (Board, error) {
 		}
 	}
 	return b, nil
+}
+
+// Stamps are a player's stamps: which stamps each game has, and which of them are the player's.
+type Stamps struct {
+	has   map[string][]string
+	yours map[string]map[string]bool
+}
+
+// Stamps returns the stamps of a session's player.
+func (c Client) Stamps(ctx context.Context, token string) (Stamps, error) {
+	var got struct {
+		Has   map[string][]string `json:"has"`
+		Yours []struct {
+			Game  string `json:"game"`
+			Stamp string `json:"stamp"`
+		} `json:"yours"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/v2/stamps", token, nil, &got); err != nil {
+		return Stamps{}, err
+	}
+	s := Stamps{has: got.Has, yours: map[string]map[string]bool{}}
+	for _, y := range got.Yours {
+		if s.yours[y.Game] == nil {
+			s.yours[y.Game] = map[string]bool{}
+		}
+		s.yours[y.Game][y.Stamp] = true
+	}
+	return s, nil
+}
+
+// Marks returns a game's stamps as marks, in the order played, par, ace: ● for each that is the
+// player's and ○ for each not yet, of those the game has. A stamp tty1 does not know is left out,
+// and nothing the arcade sent is printed but these two marks.
+func (s Stamps) Marks(game string) string {
+	marks := ""
+	for _, stamp := range []string{"played", "par", "ace"} {
+		switch {
+		case !slices.Contains(s.has[game], stamp):
+		case s.yours[game][stamp]:
+			marks += "●"
+		default:
+			marks += "○"
+		}
+	}
+	return marks
 }
 
 // SetPlan sets the plan of a session's player; an empty one clears it.

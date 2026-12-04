@@ -42,6 +42,8 @@ type fakeArcade struct {
 	hidden  map[string]bool     // whether hidden, by email
 	played  []map[string]any    // the games of every profile
 	board   map[string]any      // breakshot's board today, as the arcade's scores answers it
+	boards  map[string]any      // other games' boards today, by game, as the arcade's scores answers them
+	stamps  map[string]any      // the asker's stamps, as the arcade's stamps answers them; nil answers as an arcade from before stamps
 	balance map[string]int      // tickets, by email
 
 	stock  []map[string]any             // the prize counter's prizes
@@ -61,7 +63,8 @@ type fakeArcade struct {
 
 func newFakeArcade(t *testing.T) *fakeArcade {
 	f := &fakeArcade{t: t, accounts: map[string]string{}, tickets: map[string]string{}, tokens: map[string]string{}, plans: map[string]string{}, hidden: map[string]bool{}, played: []map[string]any{}, balance: map[string]int{},
-		stock: slices.Clone(fakeStock), owned: map[string]map[string]bool{}, using: map[string]map[string]string{}, marks: map[string]string{}, titles: map[string]string{}}
+		stock: slices.Clone(fakeStock), owned: map[string]map[string]bool{}, using: map[string]map[string]string{}, marks: map[string]string{}, titles: map[string]string{},
+		boards: map[string]any{}, stamps: map[string]any{"has": fakeHas, "yours": []any{}}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		around := f.around
@@ -156,7 +159,7 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusCreated)
 			json.NewEncoder(w).Encode(map[string]string{"token": t, "handle": in.Handle})
 		}
-	case "GET /v2/whoami", "POST /v2/logout", "DELETE /v2/account", "POST /v2/play", "GET /v2/who", "PUT /v2/plan", "PUT /v2/hidden", "GET /v2/profile/" + r.PathValue("handle"), "GET /v2/scores/" + r.PathValue("game"):
+	case "GET /v2/whoami", "POST /v2/logout", "DELETE /v2/account", "POST /v2/play", "GET /v2/who", "PUT /v2/plan", "PUT /v2/hidden", "GET /v2/profile/" + r.PathValue("handle"), "GET /v2/scores/" + r.PathValue("game"), "GET /v2/stamps":
 		email, ok := f.tokens[token]
 		if !ok {
 			refuse(w, 401, "session", "not signed in")
@@ -198,7 +201,18 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 			}
 			json.NewEncoder(w).Encode(p)
 			return
+		case "GET /v2/stamps":
+			if f.stamps == nil {
+				http.NotFound(w, r)
+				return
+			}
+			json.NewEncoder(w).Encode(f.stamps)
+			return
 		case "GET /v2/scores/" + r.PathValue("game"):
+			if board, ok := f.boards[r.PathValue("game")]; ok {
+				json.NewEncoder(w).Encode(board)
+				return
+			}
 			if r.PathValue("game") != "breakshot" {
 				refuse(w, 404, "no-game", "the arcade keeps no scores of that game")
 				return
@@ -251,6 +265,10 @@ var fakeStock = []map[string]any{
 	{"kind": "felt", "name": "blue", "price": 400, "game": "breakshot"},
 	{"kind": "cue", "name": "ebony", "price": 1500, "game": "breakshot"},
 }
+
+// fakeHas is which stamps each game has, as the arcade's stamps answers it: three for a game with
+// par and ace lines, played alone for one with none yet.
+var fakeHas = map[string][]string{"breakshot": {"played", "par", "ace"}, "round": {"played", "par", "ace"}, "ringroll": {"played"}}
 
 var fakeDefaults = map[string]string{"mark": "none", "title": "none", "felt": "green", "cue": "maple"}
 

@@ -193,3 +193,64 @@ func TestTheShelfIsWhereThePlayerSaysOrUnderTheirHome(t *testing.T) {
 		}
 	}
 }
+
+// A program of several games keeps beside it which of them have rows, and a game's name finds it.
+func TestRowsAreKeptBesideTheirProgram(t *testing.T) {
+	s, err := At(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRows("hello", []string{"one"}); err == nil {
+		t.Error("wanted rows refused beside a program that is not installed")
+	}
+	for _, name := range []string{"hello", "other"} {
+		if err := s.Put(name, stage(t, s, name, "a program"), manifest("v1.0.0")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SetRows("other", []string{"one", "two"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Rows("other"); !slices.Equal(got, []string{"one", "two"}) {
+		t.Errorf("wanted other's rows one and two, got %v", got)
+	}
+	if p, ok := s.Row("two"); !ok || p != "other" {
+		t.Errorf("wanted two found in other, got %q %v", p, ok)
+	}
+	if p, ok := s.Row("hello"); ok {
+		t.Errorf("wanted a program's own name found in no rows, got %q", p)
+	}
+
+	// A link at the rows' path is replaced, never written through.
+	victim := filepath.Join(t.TempDir(), "victim")
+	os.WriteFile(victim, []byte("mine"), 0o644)
+	rows := filepath.Join(s.Dir(), "games", "hello", "rows.json")
+	if err := os.Symlink(victim, rows); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetRows("hello", []string{"three"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(victim); string(got) != "mine" {
+		t.Errorf("wanted the file the link led to left alone, got %q", got)
+	}
+	if got := s.Rows("hello"); !slices.Equal(got, []string{"three"}) {
+		t.Errorf("wanted hello's rows three, got %v", got)
+	}
+
+	// No rows leave nothing beside the program, as before any were kept.
+	for range 2 {
+		if err := s.SetRows("hello", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Lstat(rows); !errors.Is(err, os.ErrNotExist) || s.Rows("hello") != nil {
+		t.Errorf("wanted no rows beside hello, got %v and %v", err, s.Rows("hello"))
+	}
+
+	// Rows beside a program that is gone lead nowhere.
+	os.Remove(filepath.Join(s.Dir(), "games", "other", "other"))
+	if p, ok := s.Row("two"); ok || s.Rows("other") != nil {
+		t.Errorf("wanted no rows and no program found for two once other is gone, got %q and %v", p, s.Rows("other"))
+	}
+}

@@ -1,5 +1,6 @@
 // Package shelf is where installed games live: one folder of tty1's own, with a folder for each
-// game holding what its archive held and the manifest that vouched for it. Nothing is put on the
+// game holding what its archive held, the manifest that vouched for it, and, for a program of
+// several games, which of them the site's list gives rows of their own. Nothing is put on the
 // player's PATH, so removing this one folder removes everything tty1 ever installed.
 package shelf
 
@@ -9,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 )
 
@@ -93,6 +95,64 @@ func (s Shelf) Installed() []string {
 	}
 	sort.Strings(names)
 	return names
+}
+
+// Rows returns the games an installed program holds that the site's list gives rows of their
+// own, as tty1 last wrote them beside it, so that a game's name finds its program with no network.
+func (s Shelf) Rows(name string) []string {
+	if _, ok := s.Program(name); !ok {
+		return nil
+	}
+	data, err := os.ReadFile(filepath.Join(s.game(name), "rows.json"))
+	var rows []string
+	if err != nil || json.Unmarshal(data, &rows) != nil {
+		return nil
+	}
+	return rows
+}
+
+// SetRows writes the rows of an installed program beside it, in place of what it had, and with
+// none leaves nothing. It is written beside and moved into place, so that a link at its path is
+// replaced, never written through.
+func (s Shelf) SetRows(name string, rows []string) error {
+	if _, ok := s.Program(name); !ok {
+		return fmt.Errorf("%s is not installed", name)
+	}
+	path := filepath.Join(s.game(name), "rows.json")
+	if len(rows) == 0 {
+		if err := os.Remove(path); !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	data, err := json.Marshal(rows)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(s.game(name), ".rows-")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = tmp.Write(data)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp.Name(), path)
+	}
+	return err
+}
+
+// Row returns the installed program that holds the game of a row, if one does: the first from
+// A to Z, should two.
+func (s Shelf) Row(row string) (string, bool) {
+	for _, name := range s.Installed() {
+		if slices.Contains(s.Rows(name), row) {
+			return name, true
+		}
+	}
+	return "", false
 }
 
 // Stage returns a new, empty folder to unpack a game into, on the same disk as the shelf so

@@ -1,4 +1,4 @@
-.TH TTY1 1 2026-12-01 usr.games "General Commands Manual"
+.TH TTY1 1 2026-12-03 usr.games "General Commands Manual"
 .SH NAME
 tty1 \- the usr.games launcher
 .SH SYNOPSIS
@@ -59,15 +59,25 @@ It keeps what it installs in one folder of its own and puts nothing on your
 .B tty1 ls
 Lists the games: how many play each, which are installed, and which have a
 newer release.
+A program that holds several games has a row for each of them.
+Signed in, a row also shows today's best of its game, yours, and your
+stamps, marks you earn once and keep:
+\[u25CF] for each you have and \[u25CB] for each still to earn, in the order
+played, par and ace.
 With no network it lists what is installed and says that it could not ask.
 .TP
 .BI "tty1 install " name
 Brings the newest release of a game home.
+A game that a program holds brings the program home, and
+.B tty1
+keeps beside it which of its games have rows, so that each starts by its
+name with no network.
 The release is checked first; see
 .BR "HOW A RELEASE IS CHECKED" .
 .TP
 .BR "tty1 update " [\fIname\fR]
 Brings an installed game up to date.
+A game that a program holds brings the program up to date.
 With no name it does so for every installed game, and then for
 .B tty1
 itself, if a release built it.
@@ -79,6 +89,8 @@ is updated the same way it was installed, and says so.
 .TP
 .BI "tty1 run " name " \fR[\fIargument\fR ...]"
 Starts an installed game and hands it the rest of the line.
+A game that a program holds starts the program, opened at that game: its
+name is handed last, after the rest of the line.
 The game takes the place of
 .BR tty1 ,
 so it has the terminal to itself.
@@ -95,6 +107,7 @@ A key pressed while it asks, a quarter second at most, is lost.
 Shows the manual page of an installed game, with the
 .BR man (1)
 of this machine.
+A game that a program holds is in the program's page.
 With no name, or the name
 .BR tty1 ,
 it shows this page.
@@ -214,6 +227,10 @@ It says what to offer, and how old a release may be at least.
 Whatever name it is given,
 .B tty1
 installs only what the studio signed under that exact name.
+A row of the list leads only to a program the list also gives; one that
+names another is left out, and
+.B tty1 ls
+says which.
 .SH FILES
 .TP
 .I ~/.local/share/tty1/
@@ -231,6 +248,9 @@ installed.
 .I ~/.local/share/tty1/games/name/
 An installed game: what its archive held, and the manifest that vouched for
 it.
+For a program that holds several games,
+.I rows.json
+names those of them that have rows.
 .TP
 .I ~/.local/share/tty1/session.json
 The session of whoever is signed in: the relay, the handle, and the token
