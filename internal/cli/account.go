@@ -81,15 +81,20 @@ func (a *App) signedIn() (arcade.Session, bool, error) {
 	if err != nil || !ok {
 		return s, ok, err
 	}
-	if s.Relay != a.Relay {
-		// Only the way back to the arcade itself is advised: a relay named in the file may be
-		// one that someone else put there.
-		if s.Relay == arcade.Relay {
-			return s, ok, fmt.Errorf("Signed in as %s at %s, not at %s, which TTY1_RELAY names. Unset TTY1_RELAY to use that session.", s.Handle, s.Relay, a.Relay)
-		}
-		return s, ok, fmt.Errorf("Signed in as %s at %s, not at %s. A session is used only where it was made; remove %s to sign in here.", s.Handle, s.Relay, a.Relay, a.Shelf.Session())
+	return s, ok, a.here(s)
+}
+
+// here refuses a session made at another relay than the one tty1 is pointed at.
+func (a *App) here(s arcade.Session) error {
+	if s.Relay == a.Relay {
+		return nil
 	}
-	return s, ok, nil
+	// Only the way back to the arcade itself is advised: a relay named in the file may be one
+	// that someone else put there.
+	if s.Relay == arcade.Relay {
+		return fmt.Errorf("Signed in as %s at %s, not at %s, which TTY1_RELAY names. Unset TTY1_RELAY to use that session.", s.Handle, s.Relay, a.Relay)
+	}
+	return fmt.Errorf("Signed in as %s at %s, not at %s. A session is used only where it was made; remove %s to sign in here.", s.Handle, s.Relay, a.Relay, a.Shelf.Session())
 }
 
 func (a *App) login(ctx context.Context) error {
@@ -377,6 +382,12 @@ func (a *App) plan(ctx context.Context, text []string) error {
 
 func (a *App) logout(ctx context.Context) error {
 	s, ok, err := a.signedIn()
+	// A session file every other command refuses, as it may be someone else's, is signed out
+	// here and at the arcade all the same, and only at the relay tty1 is pointed at.
+	var notPrivate *arcade.NotPrivate
+	if errors.As(err, &notPrivate) {
+		s, ok, err = notPrivate.Session, true, a.here(notPrivate.Session)
+	}
 	if err != nil {
 		return err
 	}

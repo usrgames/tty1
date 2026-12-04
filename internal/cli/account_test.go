@@ -526,6 +526,66 @@ func TestLogoutTheArcadeRefusedSaysItCouldNotBeTold(t *testing.T) {
 	}
 }
 
+// A session file others can read is used by no command but logout, which ends it at the arcade
+// too and removes it.
+func TestOnlyLogoutUsesASessionOthersCanRead(t *testing.T) {
+	w, f := signedInAs(t, "kyro")
+	path := w.app.Shelf.Session()
+	os.Chmod(path, 0o644)
+	calls := len(f.calls)
+	refused := path + " can be read by others on this machine, so tty1 will not use it; tty1 logout ends the session it holds and removes it\n"
+	for _, command := range [][]string{{"whoami"}, {"who"}, {"profile"}, {"plan"}, {"scores", "breakshot"}, {"prizes"}, {"redeem", "mark", "dot"}, {"use", "mark", "dot"}, {"account", "delete"}, {"login"}} {
+		w.answers("kyro")
+		if status, _, errs := w.run(command...); status != 1 || errs != refused {
+			t.Errorf("%v = %d %q, want %q", command, status, errs, refused)
+		}
+	}
+	if len(f.calls) != calls || len(f.tokens) != 1 {
+		t.Errorf("the refused session was used: calls %v, sessions at the arcade %d", f.calls[calls:], len(f.tokens))
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("a command but logout removed the session file: %v", err)
+	}
+
+	if status, out, errs := w.run("logout"); status != 0 || out != "Signed out.\n" {
+		t.Errorf("logout = %d %q %q", status, out, errs)
+	}
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) || len(f.tokens) != 0 {
+		t.Errorf("after logout: the file %v, sessions at the arcade %d; want neither", err, len(f.tokens))
+	}
+}
+
+// With the arcade gone, a session file others can read is removed as any other is.
+func TestLogoutOfASessionOthersCanReadWithTheArcadeGone(t *testing.T) {
+	w, f := signedInAs(t, "kyro")
+	os.Chmod(w.app.Shelf.Session(), 0o644)
+	f.srv.Close()
+	if status, out, _ := w.run("logout"); status != 0 || out != "Signed out here. The arcade could not be reached, so tty1 cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused.\n" {
+		t.Errorf("logout with the arcade gone = %d %q", status, out)
+	}
+	if _, err := os.Stat(w.app.Shelf.Session()); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("the session file was kept: %v", err)
+	}
+}
+
+// Even from a session file others can read, the token goes only to the relay it came from.
+func TestLogoutSendsASessionOthersCanReadNowhereElse(t *testing.T) {
+	w, f := signingIn(t)
+	if err := arcade.Save(w.app.Shelf.Session(), arcade.Session{Relay: "https://relay.example.invalid", Handle: "kyro", Token: strings.Repeat("a", 43)}); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(w.app.Shelf.Session(), 0o644)
+	if status, _, errs := w.run("logout"); status != 1 || !strings.Contains(errs, "Signed in as kyro at https://relay.example.invalid, not at "+f.srv.URL) {
+		t.Errorf("logout of a session at another relay = %d %q", status, errs)
+	}
+	if len(f.calls) != 0 {
+		t.Errorf("the arcade was called: %v", f.calls)
+	}
+	if _, err := os.Stat(w.app.Shelf.Session()); err != nil {
+		t.Errorf("the session file was removed: %v", err)
+	}
+}
+
 func TestASessionTheArcadeEndedIsForgotten(t *testing.T) {
 	w, f := signingIn(t)
 	w.answers("player@example.com", "123456", "kyro")
