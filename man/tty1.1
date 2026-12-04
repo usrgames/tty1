@@ -255,11 +255,14 @@ names those of them that have rows.
 .I ~/.local/share/tty1/session.json
 The session of whoever is signed in: the relay, the handle, and the token
 that stands for them there.
-It is written so that only you can read it, and
-.B tty1
-refuses one that is not yours or whose mode lets others read it.
+It is written so that only you can read it.
 .B tty1 logout
 removes it.
+.B tty1
+refuses one that is not yours or whose mode lets others read it, in every
+command but
+.BR "tty1 logout" ,
+which ends its session and removes it all the same.
 .TP
 .I ~/.local/share/tty1/staging/
 A release while it is downloaded and checked.

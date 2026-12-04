@@ -140,11 +140,19 @@ func TestASessionIsKeptForItsOwnerAlone(t *testing.T) {
 		t.Errorf("Save left %v beside the session", left)
 	}
 
+	// Refused, with the session it holds handed back for tty1 logout alone.
 	os.Chmod(path, 0o644)
-	if _, _, err := Load(path); err == nil || !strings.Contains(err.Error(), "read by others") {
-		t.Errorf("Load of a session others can read = %v, want it refused", err)
+	got, ok, err := Load(path)
+	var notPrivate *NotPrivate
+	if ok || got != (Session{}) || !errors.As(err, &notPrivate) || notPrivate.Session != s || !strings.Contains(err.Error(), "read by others") || !strings.HasSuffix(err.Error(), "tty1 logout ends the session it holds and removes it") {
+		t.Errorf("Load of a session others can read = %+v %v %v, want it refused, the session with the refusal alone", got, ok, err)
 	}
-	os.Chmod(path, 0o600)
+	// One that is no session tty1 wrote hands nothing back.
+	os.WriteFile(path, []byte(`{"relay":"https://relay.usr.games","handle":"kyro","token":"a\r\nb"}`), 0o644)
+	if _, _, err := Load(path); errors.As(err, &notPrivate) || err == nil || !strings.HasSuffix(err.Error(), "can be read by others on this machine, so tty1 will not use it; remove it and sign in again") {
+		t.Errorf("Load of a misshapen session others can read = %v, want it refused, with nothing for logout", err)
+	}
+	Save(path, s)
 
 	// A pipe left where the session goes is refused at once, not waited on: Ctrl-C could not
 	// end the wait, as tty1 catches it.

@@ -25,6 +25,7 @@ const maxSession = 4 << 10
 // Load reads the session kept at path. No file there means no one is signed in, and is no error.
 // A file that is not this user's, whose mode lets others read it, or that is a link or anything
 // but a plain file, is refused, as ssh refuses such a key: its token may already be someone else's.
+// The refusal of one that is not this user's alone is a *NotPrivate.
 func Load(path string) (Session, bool, error) {
 	// O_NOFOLLOW, so that what is checked below is the file at path and not one a link names;
 	// O_NONBLOCK, so that a pipe left there is refused below rather than waited on for ever.
@@ -43,22 +44,36 @@ func Load(path string) (Session, bool, error) {
 	if !info.Mode().IsRegular() {
 		return Session{}, false, fmt.Errorf("%s is not a plain file, so tty1 will not use it as a session; remove it and sign in again", path)
 	}
+	why := ""
 	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
-		return Session{}, false, fmt.Errorf("%s is not yours, so tty1 will not use it; remove it and sign in again", path)
-	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return Session{}, false, fmt.Errorf("%s can be read by others on this machine, so tty1 will not use it; remove it and sign in again", path)
+		why = "is not yours"
+	} else if info.Mode().Perm()&0o077 != 0 {
+		why = "can be read by others on this machine"
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxSession+1))
-	if err != nil {
-		return Session{}, false, err
-	}
 	var s Session
-	if len(data) > maxSession || json.Unmarshal(data, &s) != nil || Check(s.Relay) != nil || !Handle(s.Handle) || !secretShape.MatchString(s.Token) {
+	whole := len(data) <= maxSession && json.Unmarshal(data, &s) == nil && Check(s.Relay) == nil && Handle(s.Handle) && secretShape.MatchString(s.Token)
+	switch {
+	case why != "" && whole:
+		return Session{}, false, &NotPrivate{Session: s, words: fmt.Sprintf("%s %s, so tty1 will not use it; tty1 logout ends the session it holds and removes it", path, why)}
+	case why != "":
+		return Session{}, false, fmt.Errorf("%s %s, so tty1 will not use it; remove it and sign in again", path, why)
+	case err != nil:
+		return Session{}, false, err
+	case !whole:
 		return Session{}, false, fmt.Errorf("%s is not a session tty1 wrote; remove it and sign in again", path)
 	}
 	return s, true, nil
 }
+
+// NotPrivate is Load's refusal of a session file that is not this user's alone: another's, or one
+// others can read. No command uses its session but tty1 logout, which ends it at the arcade too.
+type NotPrivate struct {
+	Session Session
+	words   string
+}
+
+func (e *NotPrivate) Error() string { return e.words }
 
 // Save keeps a session at path, readable by its owner alone. It is written beside where it goes
 // and moved there in one step, so that a session file is whole or not there at all.
