@@ -29,12 +29,14 @@ func (a *App) man(rest []string) error {
 	case reserved[name]:
 		return fmt.Errorf("%s is not a game, and tty1 holds no page for it", name)
 	default:
-		if _, installed := a.Shelf.Program(name); !installed {
+		// A game of a program's is in the program's page.
+		program, installed := a.home(name)
+		if !installed {
 			return fmt.Errorf("%s is not installed, and its manual page comes with it. Bring it home with: tty1 install %s", name, name)
 		}
 		var ok bool
-		if page, ok = a.Shelf.Manual(name); !ok {
-			return fmt.Errorf("%s came without a manual page", name)
+		if page, ok = a.Shelf.Manual(program); !ok {
+			return fmt.Errorf("%s came without a manual page", program)
 		}
 	}
 	man, err := exec.LookPath("man")

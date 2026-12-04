@@ -36,12 +36,12 @@ const list = `{"schema": 1, "games": [{"name": "breakshot", "players": "2p net",
 
 func TestTheSitesListIsRead(t *testing.T) {
 	c, agents := serve(t, map[string]string{"/etc/games.json": list})
-	games, err := c.Games(context.Background())
+	games, rows, err := c.Games(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(games) != 2 || games[0] != (Game{"breakshot", "2p net", "Eight-ball pool.", "v0.11.0"}) || games[1].Name != "rustwake" {
-		t.Errorf("wanted breakshot and rustwake as the site lists them, got %+v", games)
+	if len(games) != 2 || games[0] != (Game{"breakshot", "2p net", "Eight-ball pool.", "v0.11.0"}) || games[1].Name != "rustwake" || rows != nil {
+		t.Errorf("wanted breakshot and rustwake as the site lists them, and no rows, got %+v %+v", games, rows)
 	}
 	if len(*agents) != 1 || (*agents)[0] != "tty1/test" {
 		t.Errorf("wanted tty1 to say who is asking, got %q", *agents)
@@ -57,10 +57,23 @@ func manyGames(n int) string {
 	return strings.Join(games, ",")
 }
 
+// A list may give rows beside its programs: each a game, and the program that holds it, in the
+// order to print them. Whoever reads them holds them to the programs.
+func TestTheListsRowsAreReadInTheirOrder(t *testing.T) {
+	c, _ := serve(t, map[string]string{"/etc/games.json": `{"schema": 1, "games": [{"name": "merryround"}], "rows": [
+		{"name": "round", "program": "merryround", "players": "1p", "blurb": "Three small games a day."},
+		{"name": "ringroll", "program": "merryround", "players": "2p", "blurb": "Nine balls up a lane."}]}`})
+	_, rows, err := c.Games(context.Background())
+	want := []Row{{"round", "merryround", "1p", "Three small games a day."}, {"ringroll", "merryround", "2p", "Nine balls up a lane."}}
+	if err != nil || len(rows) != 2 || rows[0] != want[0] || rows[1] != want[1] {
+		t.Errorf("wanted the two rows in the list's order, got %+v and %v", rows, err)
+	}
+}
+
 // As many games as a list may hold is a list like any other.
 func TestAFullListIsRead(t *testing.T) {
 	c, _ := serve(t, map[string]string{"/etc/games.json": `{"schema": 1, "games": [` + manyGames(MaxGames) + `]}`})
-	if got, err := c.Games(context.Background()); err != nil || len(got) != MaxGames {
+	if got, _, err := c.Games(context.Background()); err != nil || len(got) != MaxGames {
 		t.Errorf("wanted %d games and no error, got %d and %v", MaxGames, len(got), err)
 	}
 }
@@ -78,11 +91,12 @@ func TestAListTty1CannotUseIsRefusedWhole(t *testing.T) {
 		"a list far too long":           `{"schema": 1, "games": [], "padding": "` + strings.Repeat("x", maxList) + `"}`,
 		"a game named twice":            `{"schema": 1, "games": [{"name": "rustwake"}, {"name": "skyspear"}, {"name": "rustwake"}]}`,
 		"more games than a list holds":  `{"schema": 1, "games": [` + manyGames(MaxGames+1) + `]}`,
+		"more rows than a list holds":   `{"schema": 1, "games": [], "rows": [` + manyGames(MaxGames+1) + `]}`,
 	} {
 		c, _ := serve(t, map[string]string{"/etc/games.json": body})
-		games, err := c.Games(context.Background())
-		if !errors.Is(err, ErrAnswer) || games != nil {
-			t.Errorf("%s: wanted %v and no games, got %v and %v", what, ErrAnswer, games, err)
+		games, rows, err := c.Games(context.Background())
+		if !errors.Is(err, ErrAnswer) || games != nil || rows != nil {
+			t.Errorf("%s: wanted %v and no games, got %v, %v and %v", what, ErrAnswer, games, rows, err)
 		}
 		// Too long is refused for being too long, not for whatever its first megabyte happens to say.
 		if what == "a list far too long" && !strings.Contains(err.Error(), "more than") {
@@ -141,7 +155,7 @@ func TestNoNetworkIsSaidAsNoNetwork(t *testing.T) {
 	srv := httptest.NewServer(http.NotFoundHandler())
 	c.Site, c.Releases = srv.URL, srv.URL
 	srv.Close()
-	if _, err := c.Games(context.Background()); !errors.Is(err, ErrUnreachable) {
+	if _, _, err := c.Games(context.Background()); !errors.Is(err, ErrUnreachable) {
 		t.Errorf("the list: wanted %v, got %v", ErrUnreachable, err)
 	}
 	if _, _, err := c.Newest(context.Background(), "rustwake"); !errors.Is(err, ErrUnreachable) {

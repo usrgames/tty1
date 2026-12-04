@@ -28,7 +28,7 @@ var (
 	ErrAnswer      = errors.New("gave an answer tty1 cannot use")
 )
 
-// MaxGames is how many games a list may hold.
+// MaxGames is how many games a list may hold, and how many rows.
 const MaxGames = 256
 
 // What a small file may weigh at most. A list or a manifest is a few thousand bytes.
@@ -52,6 +52,16 @@ type Game struct {
 	Players string `json:"players"`
 	Blurb   string `json:"blurb"`
 	Version string `json:"version"`
+}
+
+// Row is a line the site's list prints: a game, and the program that holds it. A program of one
+// game names itself, and a program of several has a row for each of its games and none of its
+// own. The list is not trusted: whoever reads a row holds it to the programs the list gives.
+type Row struct {
+	Name    string `json:"name"`
+	Program string `json:"program"`
+	Players string `json:"players"`
+	Blurb   string `json:"blurb"`
 }
 
 // get asks for one address and returns the answer's body, which is the caller's to close.
@@ -120,41 +130,46 @@ func (c Client) small(ctx context.Context, address string, max int64) ([]byte, e
 	return data, nil
 }
 
-// Games returns the site's list of games, as it gives them: from A to Z.
-func (c Client) Games(ctx context.Context) ([]Game, error) {
+// Games returns the site's list of games, as it gives them: the programs from A to Z, and the
+// rows to print, in the order to print them, if it gives any.
+func (c Client) Games(ctx context.Context) ([]Game, []Row, error) {
 	data, err := c.small(ctx, strings.TrimSuffix(c.Site, "/")+"/etc/games.json", maxList)
 	if errors.Is(err, errNotFound) {
-		return nil, fmt.Errorf("%w: the site has no list of games where one should be", ErrAnswer)
+		return nil, nil, fmt.Errorf("%w: the site has no list of games where one should be", ErrAnswer)
 	}
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var doc struct {
 		Schema int    `json:"schema"`
 		Games  []Game `json:"games"`
+		Rows   []Row  `json:"rows"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
-		return nil, fmt.Errorf("%w: the list of games: %v", ErrAnswer, err)
+		return nil, nil, fmt.Errorf("%w: the list of games: %v", ErrAnswer, err)
 	}
 	if doc.Schema != 1 {
-		return nil, fmt.Errorf("%w: a list of games of kind %d, and this knows kind 1: a newer tty1 may read it", ErrAnswer, doc.Schema)
+		return nil, nil, fmt.Errorf("%w: a list of games of kind %d, and this knows kind 1: a newer tty1 may read it", ErrAnswer, doc.Schema)
 	}
-	// The caller asks about every game it is given, so the list may not make it ask without
-	// end: no more games than an arcade could hold, and each of them once.
+	// The caller asks about every game and every row it is given, so the list may not make it
+	// ask without end: no more of either than an arcade could hold, and each game once.
 	if len(doc.Games) > MaxGames {
-		return nil, fmt.Errorf("%w: a list of %d games, and this reads %d at most", ErrAnswer, len(doc.Games), MaxGames)
+		return nil, nil, fmt.Errorf("%w: a list of %d games, and this reads %d at most", ErrAnswer, len(doc.Games), MaxGames)
+	}
+	if len(doc.Rows) > MaxGames {
+		return nil, nil, fmt.Errorf("%w: a list of %d rows, and this reads %d at most", ErrAnswer, len(doc.Rows), MaxGames)
 	}
 	seen := map[string]bool{}
 	for _, g := range doc.Games {
 		if !Name(g.Name) {
-			return nil, fmt.Errorf("%w: a game named %q", ErrAnswer, g.Name)
+			return nil, nil, fmt.Errorf("%w: a game named %q", ErrAnswer, g.Name)
 		}
 		if seen[g.Name] {
-			return nil, fmt.Errorf("%w: a list that names %s twice", ErrAnswer, g.Name)
+			return nil, nil, fmt.Errorf("%w: a list that names %s twice", ErrAnswer, g.Name)
 		}
 		seen[g.Name] = true
 	}
-	return doc.Games, nil
+	return doc.Games, doc.Rows, nil
 }
 
 // Name reports whether name can be a program's: lowercase letters and digits, a letter first.
