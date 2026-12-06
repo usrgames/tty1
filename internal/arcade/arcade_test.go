@@ -515,3 +515,82 @@ func TestAValueOfAnotherTypeIsLeftOutAndTheRestStillReads(t *testing.T) {
 		}
 	}
 }
+
+// A card's days are days, or it is no answer. What tty1 cannot read of the rest is left out and
+// never an error: a box that does not read, or whose game or stamp it cannot name, a pays that is
+// no whole number, an off that is no true or false.
+func TestACardIsHeldToItsShape(t *testing.T) {
+	c, got := answering(t, http.StatusOK, `{"week":"2026-12-07","until":"2026-12-13","pays":5,"off":true,"boxes":[
+		{"game":"round","stamp":"played","punched":true},
+		{"game":"Round!","stamp":"played"},
+		{"game":"round","stamp":"par\u001b"},
+		{"game":"round","stamp":7},
+		{"game":"putt","stamp":"par","punched":"yes"},
+		"a box", null, 7, [],
+		{"game":"putt","stamp":"played"}]}`)
+	card, err := c.Card(t.Context(), token)
+	want := []Box{{"round", "played", true}, {"putt", "played", false}}
+	if err != nil || card.Week.Format(time.DateOnly) != "2026-12-07" || card.Until.Format(time.DateOnly) != "2026-12-13" || card.Pays != (Count{5, true}) || !card.Off || !slices.Equal(card.Boxes, want) {
+		t.Errorf("Card = %+v %v, want the week, 5 a box, off, and the boxes %+v", card, err, want)
+	}
+	if r := (*got)[0]; r.Method != "GET" || r.URL.Path != "/v2/card" || r.Header.Get("Authorization") != "Bearer "+token {
+		t.Errorf("sent %s %s with %v", r.Method, r.URL.Path, r.Header)
+	}
+	for _, odd := range []string{`"pays":"five","off":"true"`, `"pays":1.5,"off":1`, `"pays":null,"off":null`, `"off":false`} {
+		c, _ := answering(t, http.StatusOK, `{"week":"2026-12-07","until":"2026-12-13",`+odd+`,"boxes":[]}`)
+		if card, err := c.Card(t.Context(), token); err != nil || card.Pays.Sent || card.Off || card.Boxes != nil {
+			t.Errorf("Card with %s = %+v %v, want no pays, on, and no boxes", odd, card, err)
+		}
+	}
+	for _, body := range []string{
+		`{"week":"today","until":"2026-12-13","boxes":[]}`,
+		`{"week":"2026-12-07","until":"2026-13-01","boxes":[]}`,
+		`{"week":"2026-12-7","until":"2026-12-13","boxes":[]}`,
+		`{"until":"2026-12-13","boxes":[]}`,
+		`{"week":"2026-12-07","until":"2026-12-13","boxes":{}}`,
+		`[]`,
+	} {
+		c, _ := answering(t, http.StatusOK, body)
+		if _, err := c.Card(t.Context(), token); !errors.Is(err, ErrNotAnswering) {
+			t.Errorf("Card answered %s = %v, want ErrNotAnswering", body, err)
+		}
+	}
+}
+
+func TestTheCardsSwitchSendsTheChoice(t *testing.T) {
+	var sent []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		sent = append(sent, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization")+" "+string(body))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(srv.Close)
+	c := Client{Relay: srv.URL}
+	for _, off := range []bool{true, false} {
+		if err := c.SetCardOff(t.Context(), token, off); err != nil {
+			t.Errorf("SetCardOff(%v) = %v", off, err)
+		}
+	}
+	if want := []string{"PUT /v2/card Bearer " + token + ` {"off":true}`, "PUT /v2/card Bearer " + token + ` {"off":false}`}; !slices.Equal(sent, want) {
+		t.Errorf("sent %q, want %q", sent, want)
+	}
+}
+
+// A 404 that is no refusal of the arcade's is a call an arcade from before it does not have: a
+// caller may ask, and to one that does not it is no answer, in the same words. A refusal of the
+// arcade's own stays its kind, and another page is no answer alone.
+func TestACallTheArcadeDoesNotHaveIsToldApart(t *testing.T) {
+	c, _ := answering(t, http.StatusNotFound, "404 page not found\n")
+	_, err := c.Card(t.Context(), token)
+	if !errors.Is(err, ErrNoCall) || !errors.Is(err, ErrNotAnswering) || err.Error() != ErrNotAnswering.Error() {
+		t.Errorf("a call the arcade does not have = %v, want ErrNoCall, which is ErrNotAnswering in its words", err)
+	}
+	c, _ = answering(t, http.StatusNotFound, `{"error":"no player has that handle","kind":"no-player"}`)
+	if _, err := c.Card(t.Context(), token); Kind(err) != "no-player" || errors.Is(err, ErrNoCall) {
+		t.Errorf("a refusal of 404 = %v, want its kind", err)
+	}
+	c, _ = answering(t, http.StatusGatewayTimeout, "<!DOCTYPE html><p>Error code: 503</p>")
+	if _, err := c.Card(t.Context(), token); !errors.Is(err, ErrNotAnswering) || errors.Is(err, ErrNoCall) {
+		t.Errorf("the edge's page = %v, want ErrNotAnswering alone", err)
+	}
+}

@@ -45,6 +45,8 @@ type fakeArcade struct {
 	boards  map[string]any      // other games' boards today, by game, as the arcade's scores answers them
 	stamps  map[string]any      // the asker's stamps, as the arcade's stamps answers them; nil answers as an arcade from before stamps
 	balance map[string]int      // tickets, by email
+	card    map[string]any      // this week's card, as the arcade's card answers it but for off; nil answers as an arcade from before the card
+	cardOff map[string]bool     // whether the card is off, by email
 
 	stock  []map[string]any             // the prize counter's prizes
 	owned  map[string]map[string]bool   // the prizes redeemed, as "kind name", by email
@@ -64,7 +66,7 @@ type fakeArcade struct {
 func newFakeArcade(t *testing.T) *fakeArcade {
 	f := &fakeArcade{t: t, accounts: map[string]string{}, tickets: map[string]string{}, tokens: map[string]string{}, plans: map[string]string{}, hidden: map[string]bool{}, played: []map[string]any{}, balance: map[string]int{},
 		stock: slices.Clone(fakeStock), owned: map[string]map[string]bool{}, using: map[string]map[string]string{}, marks: map[string]string{}, titles: map[string]string{},
-		boards: map[string]any{}, stamps: map[string]any{"has": fakeHas, "yours": []any{}}}
+		boards: map[string]any{}, stamps: map[string]any{"has": fakeHas, "yours": []any{}}, card: maps.Clone(fakeCard), cardOff: map[string]bool{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		around := f.around
@@ -108,6 +110,7 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Email, Code, Ticket, Handle, Plan, Name string
 		Hidden                                  bool
+		Off                                     *bool
 	}
 	body, _ := io.ReadAll(r.Body)
 	json.Unmarshal(body, &in)
@@ -159,7 +162,7 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusCreated)
 			json.NewEncoder(w).Encode(map[string]string{"token": t, "handle": in.Handle})
 		}
-	case "GET /v2/whoami", "POST /v2/logout", "DELETE /v2/account", "POST /v2/play", "GET /v2/who", "PUT /v2/plan", "PUT /v2/hidden", "GET /v2/profile/" + r.PathValue("handle"), "GET /v2/scores/" + r.PathValue("game"), "GET /v2/stamps":
+	case "GET /v2/whoami", "POST /v2/logout", "DELETE /v2/account", "POST /v2/play", "GET /v2/who", "PUT /v2/plan", "PUT /v2/hidden", "GET /v2/profile/" + r.PathValue("handle"), "GET /v2/scores/" + r.PathValue("game"), "GET /v2/stamps", "GET /v2/card", "PUT /v2/card":
 		email, ok := f.tokens[token]
 		if !ok {
 			refuse(w, 401, "session", "not signed in")
@@ -183,6 +186,22 @@ func (f *fakeArcade) serve(w http.ResponseWriter, r *http.Request) {
 			f.plans[email] = strings.TrimSpace(in.Plan)
 		case "PUT /v2/hidden":
 			f.hidden[email] = in.Hidden
+		case "GET /v2/card", "PUT /v2/card":
+			switch {
+			case f.card == nil:
+				http.NotFound(w, r)
+				return
+			case r.Method == http.MethodGet:
+				// The boxes as they stand, off or on: off stops new punches and deletes none.
+				card := maps.Clone(f.card)
+				card["off"] = f.cardOff[email]
+				json.NewEncoder(w).Encode(card)
+				return
+			case in.Off == nil:
+				refuse(w, 400, "request", "say off as true or false")
+				return
+			}
+			f.cardOff[email] = *in.Off
 		case "GET /v2/profile/" + r.PathValue("handle"):
 			of := f.emailOf(r.PathValue("handle"))
 			if of == "" {
@@ -269,6 +288,17 @@ var fakeStock = []map[string]any{
 // fakeHas is which stamps each game has, as the arcade's stamps answers it: three for a game with
 // par and ace lines, played alone for one with none yet.
 var fakeHas = map[string][]string{"breakshot": {"played", "par", "ace"}, "round": {"played", "par", "ace"}, "ringroll": {"played"}}
+
+// fakeCard is this week's card as the arcade deals it from today's table, eight boxes, three of
+// them punched, in a week that pays nothing yet.
+var fakeCard = map[string]any{"week": "2026-12-07", "until": "2026-12-13", "pays": 0, "boxes": []any{
+	box("round", "played", true), box("round", "par", true), box("breakshot", "played", false), box("breakshot", "par", false),
+	box("ringroll", "played", true), box("barrage", "played", false), box("typebar", "played", false), box("putt", "played", false)}}
+
+// box is a box of a card, as the arcade answers it.
+func box(game, stamp string, punched bool) map[string]any {
+	return map[string]any{"game": game, "stamp": stamp, "punched": punched}
+}
 
 var fakeDefaults = map[string]string{"mark": "none", "title": "none", "felt": "green", "cue": "maple"}
 
@@ -805,6 +835,8 @@ func TestAfterTheCallNoAnswerIsNotNothingDone(t *testing.T) {
 		}},
 		{[]string{"who", "--hide"}, nil, " cannot say whether you are hidden from tty1 who. tty1 who --hide again makes sure.\n", nil},
 		{[]string{"who", "--show"}, func(f *fakeArcade) { f.hidden[me] = true }, " cannot say whether you show in tty1 who. tty1 who --show again makes sure.\n", nil},
+		{[]string{"card", "--off"}, nil, " cannot say whether your card is off. tty1 card --off again makes sure.\n", nil},
+		{[]string{"card", "--on"}, func(f *fakeArcade) { f.cardOff[me] = true }, " cannot say whether your card is on. tty1 card --on again makes sure.\n", nil},
 		{[]string{"logout"}, nil, " cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused.\n", nil},
 	}
 	for _, c := range commands {
@@ -850,11 +882,15 @@ func TestAfterTheCallNoAnswerIsNotNothingDone(t *testing.T) {
 				continue
 			}
 			hide := len(c.args) > 1 && c.args[1] == "--hide"
+			off := len(c.args) > 1 && c.args[1] == "--off"
 			f.set(func() {
 				f.around = nil
-				// Each who starts the other way round from what it asks for.
+				// Each who and card starts the other way round from what it asks for.
 				if c.args[0] == "who" && (f.hidden[me] == hide) != way.done {
 					t.Errorf("%s: the arcade holds hidden %v; the test wants the call done: %v", name, f.hidden[me], way.done)
+				}
+				if c.args[0] == "card" && (f.cardOff[me] == off) != way.done {
+					t.Errorf("%s: the arcade holds the card off %v; the test wants the call done: %v", name, f.cardOff[me], way.done)
 				}
 				if c.args[0] == "logout" && (len(f.tokens) == 0) != way.done {
 					t.Errorf("%s: the arcade holds %d sessions; the test wants the call done: %v", name, len(f.tokens), way.done)
@@ -865,11 +901,14 @@ func TestAfterTheCallNoAnswerIsNotNothingDone(t *testing.T) {
 					t.Errorf("%s, then: %v", name, err)
 				}
 			}
-			if c.args[0] == "who" {
+			if c.args[0] == "who" || c.args[0] == "card" {
 				// Asking again makes sure, as said.
-				if status, _, errs := w.run(c.args...); status != 0 || f.hidden[me] != hide {
-					t.Errorf("%s, then %v again = %d %q, and the arcade holds hidden %v", name, c.args, status, errs, f.hidden[me])
-				}
+				status, _, errs := w.run(c.args...)
+				f.set(func() {
+					if status != 0 || f.hidden[me] != hide || f.cardOff[me] != off {
+						t.Errorf("%s, then %v again = %d %q, and the arcade holds hidden %v, the card off %v", name, c.args, status, errs, f.hidden[me], f.cardOff[me])
+					}
+				})
 			}
 		}
 	}
@@ -1251,7 +1290,7 @@ func TestScoresPrintsTodaysBoardAndYourPlace(t *testing.T) {
 
 func TestWhoProfileAndPlanWantASession(t *testing.T) {
 	w, _ := signingIn(t)
-	for _, command := range [][]string{{"who"}, {"profile", "kyro"}, {"profile"}, {"plan"}, {"scores", "breakshot"}} {
+	for _, command := range [][]string{{"who"}, {"profile", "kyro"}, {"profile"}, {"plan"}, {"scores", "breakshot"}, {"card"}, {"card", "--off"}} {
 		if status, _, errs := w.run(command...); status != 1 || errs != "No one is signed in. tty1 login signs you in.\n" {
 			t.Errorf("%v signed out = %d %q", command, status, errs)
 		}

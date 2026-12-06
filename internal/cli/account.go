@@ -350,6 +350,66 @@ func (a *App) scores(ctx context.Context, game string) error {
 	return nil
 }
 
+// card prints this week's card, or, with --off or --on, turns it off for the player or on again.
+func (a *App) card(ctx context.Context, flag string) error {
+	s, err := a.mine()
+	if err != nil {
+		return err
+	}
+	c := a.client(s.Relay)
+	if flag != "" {
+		if err := c.SetCardOff(ctx, s.Token, flag == "--off"); err != nil {
+			// As with who, asking again is safe: it sets the choice, it does not flip it.
+			return a.changed(err, "your card is "+strings.TrimPrefix(flag, "--"), "tty1 card "+flag+" again makes sure.")
+		}
+		if flag == "--off" {
+			fmt.Fprintln(a.Out, "Your card is off. Runs punch no boxes, and the card pays nothing.")
+			fmt.Fprintln(a.Out, "tty1 card --on turns it on again.")
+		} else {
+			fmt.Fprintln(a.Out, "Your card is on. It counts from your next run.")
+		}
+		return nil
+	}
+	card, err := c.Card(ctx, s.Token)
+	switch {
+	case errors.Is(err, arcade.ErrNoCall):
+		// An arcade from before the card has none, and that is no failure.
+	case err != nil:
+		return a.answered(err)
+	case card.Off:
+		fmt.Fprintln(a.Out, "Your card is off. tty1 card --on turns it on again.")
+		return nil
+	}
+	if len(card.Boxes) == 0 {
+		fmt.Fprintln(a.Out, "The arcade has no card this week.")
+		return nil
+	}
+	have := 0
+	for _, b := range card.Boxes {
+		if b.Punched {
+			have++
+		}
+	}
+	fmt.Fprintf(a.Out, "This week's card, %s to %s (UTC)   %d of %d\n\n", card.Week.Format("2 Jan"), card.Until.Format("2 Jan"), have, len(card.Boxes))
+	w := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
+	for _, b := range card.Boxes {
+		mark := "○"
+		if b.Punched {
+			mark = "●"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\n", mark, Clean(b.Game), Clean(b.Stamp))
+	}
+	w.Flush()
+	// What a box pays, if the arcade said: nothing before the card pays.
+	switch {
+	case card.Pays.Sent && card.Pays.N == 0:
+		fmt.Fprintln(a.Out, "\nThe card pays nothing yet. A new card comes each Monday.")
+	case card.Pays.Sent && card.Pays.N > 0:
+		fmt.Fprintf(a.Out, "\nEach box pays %s, once. A new card comes each Monday.\n", tickets(card.Pays.N))
+	}
+	return nil
+}
+
 // plan prints the player's plan, or sets it to text; an empty text clears it.
 func (a *App) plan(ctx context.Context, text []string) error {
 	s, err := a.mine()
