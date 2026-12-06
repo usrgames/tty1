@@ -36,6 +36,9 @@ tty1 \- the usr.games launcher
 .B tty1 scores
 .I game
 .br
+.B tty1 card
+.RB [ \-\-off | \-\-on ]
+.br
 .B tty1 prizes
 .br
 .B tty1 redeem
@@ -157,6 +160,18 @@ Shows today's board of a game: the ten best, by rank, handle and score, and
 your own place, marked, under them if it is not among them.
 A player's mark, if they use one, is beside their handle.
 Today is the day in UTC.
+.TP
+.BR "tty1 card " [ \-\-off | \-\-on ]
+Shows this week's card, the same for everyone: its boxes, each a game and
+one of its stamps, with \[u25CF] for each you have punched and \[u25CB] for
+each still to punch.
+A run you post punches every box it meets.
+A new card comes each Monday, in UTC.
+With
+.BR \-\-off ,
+your runs punch no boxes and the card earns you nothing;
+.B \-\-on
+turns it on again, from your next run.
 .TP
 .B tty1 prizes
 Shows the arcade's prize counter: your tickets, then every prize by kind,

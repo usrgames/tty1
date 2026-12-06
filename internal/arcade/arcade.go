@@ -28,6 +28,9 @@ const Relay = "https://relay.usr.games"
 var (
 	ErrUnreachable  = errors.New("the arcade could not be reached")
 	ErrNotAnswering = errors.New("the arcade's sign-in is not answering; try again later")
+	// ErrNoCall is a 404 that is no refusal of the arcade's own: a call an arcade from before it
+	// does not have. It reads as ErrNotAnswering, in its words too, to a caller that does not ask.
+	ErrNoCall = fmt.Errorf("%w", ErrNotAnswering)
 )
 
 // What a call may take and what an answer may weigh: sign-in's answers are a few dozen bytes.
@@ -238,6 +241,9 @@ func (c Client) call(ctx context.Context, method, path, token string, in, out an
 			Kind  string `json:"kind"`
 		}
 		if json.Unmarshal(data, &r) != nil || r.Kind == "" || r.Error == "" {
+			if resp.StatusCode == http.StatusNotFound {
+				return ErrNoCall
+			}
 			return ErrNotAnswering
 		}
 		return &Error{Kind: r.Kind, Words: r.Error}
@@ -413,6 +419,61 @@ func (s Stamps) Marks(game string) string {
 		}
 	}
 	return marks
+}
+
+// Card is this week's card as its player sees it: its first and last days, what a box pays,
+// whether the player turned it off, and its boxes in the arcade's order.
+type Card struct {
+	Week, Until time.Time
+	Pays        Count // tickets a box pays; not sent, or of another type, reads as not sent
+	Off         bool
+	Boxes       []Box
+}
+
+// Box is a box of the card: a game, one of its stamps, and whether the player punched it.
+type Box struct {
+	Game    string `json:"game"`
+	Stamp   string `json:"stamp"`
+	Punched bool   `json:"punched"`
+}
+
+// stampShape is a stamp's name, as played or par.
+var stampShape = regexp.MustCompile(`^[a-z]{1,16}$`)
+
+// Card returns this week's card, for a session's player. A box that does not read, or whose game
+// or stamp tty1 cannot name, is left out and never an error, so that the card can grow without a
+// new tty1; so is an off that is no true or false, which reads as on.
+func (c Client) Card(ctx context.Context, token string) (Card, error) {
+	var got struct {
+		Week  string            `json:"week"`
+		Until string            `json:"until"`
+		Pays  Count             `json:"pays"`
+		Off   any               `json:"off"`
+		Boxes []json.RawMessage `json:"boxes"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/v2/card", token, nil, &got); err != nil {
+		return Card{}, err
+	}
+	week, werr := time.Parse(time.DateOnly, got.Week)
+	until, uerr := time.Parse(time.DateOnly, got.Until)
+	if werr != nil || uerr != nil {
+		return Card{}, ErrNotAnswering
+	}
+	off, _ := got.Off.(bool)
+	card := Card{Week: week, Until: until, Pays: got.Pays, Off: off}
+	for _, sent := range got.Boxes {
+		var b Box
+		if json.Unmarshal(sent, &b) != nil || !gameShape.MatchString(b.Game) || !stampShape.MatchString(b.Stamp) {
+			continue
+		}
+		card.Boxes = append(card.Boxes, b)
+	}
+	return card, nil
+}
+
+// SetCardOff turns a session's player's card off, or on again.
+func (c Client) SetCardOff(ctx context.Context, token string, off bool) error {
+	return c.call(ctx, http.MethodPut, "/v2/card", token, map[string]bool{"off": off}, nil)
 }
 
 // SetPlan sets the plan of a session's player; an empty one clears it.

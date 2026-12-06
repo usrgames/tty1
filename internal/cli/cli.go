@@ -84,6 +84,7 @@ const usage = `tty1 is the usr.games launcher: it brings the games home, keeps t
   tty1 who                who is in the arcade now; --hide keeps you off it
   tty1 profile [HANDLE]   show a player's profile, or yours with your tickets
   tty1 scores GAME        today's best of a game, and your place
+  tty1 card               this week's card; --off turns it off for you
   tty1 prizes             the prize counter, and your tickets
   tty1 redeem KIND NAME   trade tickets for a prize
   tty1 use KIND NAME      use a prize of yours, or the kind's default
@@ -159,6 +160,11 @@ func (a *App) Run(ctx context.Context, args []string) int {
 			return a.misuse("tty1 scores takes one game, as in: tty1 scores breakshot")
 		}
 		return a.status(a.scores(ctx, rest[0]))
+	case "card":
+		if len(rest) > 1 || len(rest) == 1 && rest[0] != "--off" && rest[0] != "--on" {
+			return a.misuse("tty1 card takes --off, --on, or nothing")
+		}
+		return a.status(a.card(ctx, strings.Join(rest, "")))
 	case "prizes":
 		if len(rest) != 0 {
 			return a.misuse("tty1 prizes takes nothing after it")
