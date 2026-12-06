@@ -68,7 +68,7 @@ A game never gets the session. Signed in, `tty1 run` asks the arcade for a token
 
 ## The prize counter
 
-Signed in, `tty1` reaches the arcade's prize counter, where the tickets a day's best clear earns are traded for prizes. A prize is a look and nothing more: a mark beside your handle, a title on your profile, or a felt or a cue for a game's table. Nothing at the counter changes a score.
+Signed in, `tty1` reaches the arcade's prize counter, where your tickets are traded for prizes; usr.games/arcade says which games earn them. A prize is a look and nothing more: a mark beside your handle, a title on your profile, or a felt or a cue for a game's table. Nothing at the counter changes a score.
 
 ```sh
 tty1 prizes             # your tickets, every prize and its price, and which are yours
