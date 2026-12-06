@@ -1,7 +1,9 @@
-// Package cli is tty1's commands: ls, install, update, run, doctor and man, and login, logout, whoami
-// and account delete, which sign a player in to the arcade (account.go). The first four are a few
-// steps over the packages beside this one, in an order that matters: a release is checked before anything of it
-// is unpacked, unpacked before anything of it is put in place, and put in place whole.
+// Package cli is tty1's commands: ls, install, update, run, doctor and man, and those of the arcade
+// (account.go): login, logout, whoami and account delete, which sign a player in and out, and who,
+// profile, scores, card, prizes, redeem, use and plan, for a player signed in. The first four are a
+// few steps over the packages beside this one, in an order that matters: a release is checked
+// before anything of it is unpacked, unpacked before anything of it is put in place, and put in
+// place whole.
 package cli
 
 import (
