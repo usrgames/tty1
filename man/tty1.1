@@ -102,6 +102,25 @@ signs in.
 Off a terminal,
 .B tty1
 alone prints its help.
+.IP
+On a terminal,
+.B tty1
+opens on its title and waits for
+.BR Enter .
+.B Space
+opens it too, and
+.B Q
+or
+.B Esc
+leaves.
+The floor then comes up out of the dark: in full on a first run, after an
+update and on the first launch of a day, counted in UTC, and in a short form
+otherwise.
+Any key ends that and shows the floor.
+The You page sets it to full, still, short or off.
+With
+.B NO_COLOR
+set it is still.
 .TP
 .BI "tty1 " name " \fR[\fIargument\fR ...]"
 Starts a game by its name alone, as
@@ -339,6 +358,9 @@ which ends its session and removes it all the same.
 .I ~/.local/share/tty1/floor.json
 What the floor keeps: the games started today, the games it has shown, and
 which release each kept picture is of.
+How the floor opens: the intro's setting, and the day and the version of
+.B tty1
+at which the intro last played in full.
 .TP
 .I ~/.local/share/tty1/pictures/
 The pictures of the games, from the site, kept for the floor.
@@ -405,6 +427,13 @@ A game draws what it knows of them, and its own for the rest.
 It is not passed on as
 .B tty1
 was given it.
+.TP
+.B TTY1_INTRO
+How
+.B tty1
+opens on a terminal: full, still, short or off, as on the You page, whose
+setting it goes before.
+Any other word is passed over.
 .TP
 .B TTY1_FLOOR
 Not read by

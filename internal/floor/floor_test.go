@@ -175,6 +175,8 @@ type house struct {
 	refuse  map[string]error // what a change answers, by its call's name, if set
 	ticket  bool             // a right code finds no account, and a handle is to be picked
 	hold    chan struct{}    // if set, the next profile asked is answered once it is closed
+	said    []string         // what a token's call says before a game
+	token   chan struct{}    // if set, a token's call is answered once it is closed
 
 	seat      int           // counts the handles Player has read, as tty1 counts its sessions
 	seen      string        // the handle Player read last
@@ -505,6 +507,20 @@ func (h *house) Scores(ctx context.Context, game string) (arcade.Board, error) {
 	defer h.in(ctx)()
 	return h.boards[game], h.arcade
 }
+func (h *house) Token(ctx context.Context, game string) []string {
+	h.note("token " + game)
+	h.mu.Lock()
+	wait := h.token
+	h.mu.Unlock()
+	if wait != nil {
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return nil
+		}
+	}
+	return h.said
+}
 func (h *house) Bring(ctx context.Context, game string, progress func(done, of int64)) error {
 	h.note("bring " + game)
 	return h.bring(ctx, game, progress)
@@ -626,10 +642,9 @@ func TestAGameComingHomeSaysSoAndEscStopsIt(t *testing.T) {
 	tr.press(engine.KeyDown)
 	tr.press(engine.KeyEnter)
 	progress := <-asked
+	// The game's card holds the floor while it comes, and says how Esc stops it after a second.
 	tr.until("the check", shows("Checking the studio's signature..."))
-	if !strings.Contains(tr.fb.String(), "Esc stop") {
-		t.Errorf("wanted Esc in the foot while a game comes home, got\n%s", tr.fb.String())
-	}
+	tr.until("Esc", shows("Esc stops."))
 	progress(0, 200)
 	progress(100, 200)
 	tr.until("the download", shows("Bringing putt home...  50%"))
@@ -641,8 +656,8 @@ func TestAGameComingHomeSaysSoAndEscStopsIt(t *testing.T) {
 	}
 	tr.press(engine.KeyEscape)
 	screen := tr.until("it stopped", func(s string) bool { return !strings.Contains(s, "Bringing") })
-	if tr.f.Play() != "" || strings.Contains(screen, "Esc stop") {
-		t.Errorf("wanted nothing started and no Esc after a stop, got %q and\n%s", tr.f.Play(), screen)
+	if tr.f.Play() != "" || strings.Contains(screen, "Esc stop") || !strings.Contains(screen, "putt(6)") {
+		t.Errorf("wanted the floor again, nothing started and no Esc after a stop, got %q and\n%s", tr.f.Play(), screen)
 	}
 
 	// Again, and this time it comes home and starts.
@@ -867,8 +882,9 @@ func TestWithNoNetworkTheGamesHomeStillPlay(t *testing.T) {
 	if !strings.Contains(screen, "rustwake(6)") {
 		t.Errorf("wanted rustwake on the floor, got\n%s", screen)
 	}
-	if err := tr.press(engine.KeyEnter); !errors.Is(err, engine.ErrQuit) || tr.f.Play() != "rustwake" {
-		t.Errorf("Enter = %v, %q, want rustwake started", err, tr.f.Play())
+	tr.press(engine.KeyEnter)
+	if tr.started(); tr.f.Play() != "rustwake" {
+		t.Errorf("Enter = %q, want rustwake started", tr.f.Play())
 	}
 }
 

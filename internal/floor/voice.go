@@ -54,14 +54,17 @@ func hash(x, y int) float64 {
 	return float64(h%1000) / 1000
 }
 
+// tone is v.tone in the floor's colour mode.
+func (f *Floor) tone(col engine.Color, h float64) engine.Color { return f.colours.tone(col, h) }
+
 // tone is col at heat h, from the glass (0) to itself (1). In 256 colours it steps through the
 // voices, and a picture's colour is off or on.
-func (f *Floor) tone(col engine.Color, h float64) engine.Color {
+func (v Colours) tone(col engine.Color, h float64) engine.Color {
 	if col.IsDefault() || col == glass {
 		return col
 	}
 	h = clamp01(h)
-	if f.colours != Palette256 {
+	if v != Palette256 {
 		return engine.Mix(glass, col, h)
 	}
 	if _, voiced := pal256[col]; !voiced {
@@ -81,19 +84,22 @@ func (f *Floor) tone(col engine.Color, h float64) engine.Color {
 	return col
 }
 
+// mixV is v.mixV in the floor's colour mode.
+func (f *Floor) mixV(a, b engine.Color, k float64) engine.Color { return f.colours.mixV(a, b, k) }
+
 // mixV mixes two voices, snapped to the nearest voice in 256 colours.
-func (f *Floor) mixV(a, b engine.Color, k float64) engine.Color {
+func (v Colours) mixV(a, b engine.Color, k float64) engine.Color {
 	m := engine.Mix(a, b, k)
-	if f.colours != Palette256 {
+	if v != Palette256 {
 		return m
 	}
 	best, bd := glass, math.MaxFloat64
 	r, g, bl := m.RGB()
-	for _, v := range []engine.Color{glass, smear, dim, plain, bright} {
-		vr, vg, vb := v.RGB()
+	for _, c := range []engine.Color{glass, smear, dim, plain, bright} {
+		vr, vg, vb := c.RGB()
 		d := math.Pow(float64(r)-float64(vr), 2) + math.Pow(float64(g)-float64(vg), 2) + math.Pow(float64(bl)-float64(vb), 2)
 		if d < bd {
-			best, bd = v, d
+			best, bd = c, d
 		}
 	}
 	return best
@@ -170,17 +176,20 @@ func (f *Floor) mixCells(a, b engine.Cell, k float64) engine.Cell {
 	return c
 }
 
+// voice is v.voice in the floor's colour mode.
+func (f *Floor) voice(fb *engine.FrameBuffer) { f.colours.voice(fb) }
+
 // voice turns a drawn frame into the colour mode's voices: palette colours, or for NO_COLOR the
 // terminal's own colours with bold, faint and reverse. Under NO_COLOR a cell of any other colour
 // is blank.
-func (f *Floor) voice(fb *engine.FrameBuffer) {
-	if f.colours == True {
+func (v Colours) voice(fb *engine.FrameBuffer) {
+	if v == True {
 		return
 	}
 	for y := range fb.Height() {
 		for x := range fb.Width() {
 			c := fb.At(x, y)
-			if f.colours == Palette256 {
+			if v == Palette256 {
 				if p, ok := pal256[c.Foreground]; ok {
 					c.Foreground = p
 				}
