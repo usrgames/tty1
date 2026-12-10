@@ -152,6 +152,9 @@ func (s *asked) Listed(ctx context.Context) ([]floor.Row, error) {
 	lines, listed := s.a.lines(games, kept)
 	var rows []floor.Row
 	for i, l := range lines {
+		if refused(l.Name) != nil {
+			continue // a list naming one of the studio's own programs makes no tile of it
+		}
 		r := floor.Row{Name: l.Name, Version: versions[l.Program], Listed: i < listed}
 		// The list is the site's word, not the studio's signature: it is shown as words only.
 		if r.Listed {

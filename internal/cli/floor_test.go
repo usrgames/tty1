@@ -391,3 +391,31 @@ func TestAGameStartedByItsNameIsLitAndNotFromTheFloor(t *testing.T) {
 		t.Errorf("wanted putt lit, got %s", data)
 	}
 }
+
+// A list that names one of the studio's own programs makes no tile of it, and nothing of it is
+// downloaded even when the floor is asked to bring it home.
+func TestTheStudiosOwnProgramsAreNoGamesOnTheFloor(t *testing.T) {
+	for _, name := range []string{"tty1", "relay"} {
+		w := newWorld(t)
+		w.list(name, "putt")
+		w.publish(name, "v9.0.0", rel{})
+		releases := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			releases++
+			http.NotFound(rw, r)
+		}))
+		t.Cleanup(srv.Close)
+		w.app.Net.Releases = srv.URL
+		s := &asked{a: w.app}
+		rows, err := s.Listed(context.Background())
+		if err != nil || len(rows) != 1 || rows[0].Name != "putt" {
+			t.Errorf("a list naming %s: wanted putt's tile alone, got %+v %v", name, rows, err)
+		}
+		if err := s.Bring(context.Background(), name, nil); err == nil || !strings.Contains(err.Error(), "is not a game") {
+			t.Errorf("Bring %s: wanted it refused as no game, got %v", name, err)
+		}
+		if _, ok := w.app.Shelf.Version(name); ok || releases != 0 {
+			t.Errorf("Bring %s: wanted nothing asked or brought home, got %d requests", name, releases)
+		}
+	}
+}
