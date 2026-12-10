@@ -722,3 +722,26 @@ func TestWhatGoesWrongKeepsItsLines(t *testing.T) {
 		t.Errorf("wrap at 5: got %q", got)
 	}
 }
+
+// A picture is kept and read only under a game's name: a name with a way up in it leads nowhere.
+func TestAPictureIsKeptOnlyUnderAGamesName(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(pictures(dir), 0o755)
+	beside := filepath.Join(dir, "beside.png")
+	if err := decodeAndKeep(dir, "../beside", still(t, 8, 8)); err == nil {
+		t.Error("kept a picture under ../beside")
+	}
+	if _, err := os.Stat(beside); err == nil {
+		t.Fatal("wrote beside the pictures")
+	}
+	os.WriteFile(beside, still(t, 8, 8), 0o644)
+	if pic, ok := kept(dir, "../beside"); ok || pic != nil {
+		t.Error("read a picture from beside the pictures")
+	}
+	if err := decodeAndKeep(dir, "putt", still(t, 8, 8)); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := kept(dir, "putt"); !ok {
+		t.Error("putt's picture was not read back")
+	}
+}
