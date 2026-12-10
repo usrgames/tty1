@@ -35,7 +35,8 @@ func field(b, s []byte) []byte {
 // wire returns a public key in the form SSH writes it.
 func wire(pub ed25519.PublicKey) []byte { return field(field(nil, []byte("ssh-ed25519")), pub) }
 
-// New makes a studio whose certificate is good from yesterday until tomorrow.
+// New makes a studio whose certificate is good for ten years either side of now, so that a test
+// may stand its clock on a fixed day.
 func New(t testing.TB) *Studio {
 	t.Helper()
 	rootPub, root, err := ed25519.GenerateKey(nil)
@@ -59,8 +60,8 @@ func New(t testing.TB) *Studio {
 	c = binary.BigEndian.AppendUint32(c, 1)                                     // a user's certificate
 	c = field(c, []byte("made for a test"))                                     // its own name
 	c = field(c, field(nil, []byte(who)))                                       // good for one identity
-	c = binary.BigEndian.AppendUint64(c, uint64(now.Add(-24*time.Hour).Unix())) // from
-	c = binary.BigEndian.AppendUint64(c, uint64(now.Add(24*time.Hour).Unix()))  // until
+	c = binary.BigEndian.AppendUint64(c, uint64(now.AddDate(-10, 0, 0).Unix())) // from
+	c = binary.BigEndian.AppendUint64(c, uint64(now.AddDate(10, 0, 0).Unix()))  // until
 	c = field(c, nil)                                                           // no conditions
 	c = field(c, nil)                                                           // no extensions
 	c = field(c, nil)                                                           // reserved
