@@ -103,7 +103,6 @@ func (a *App) child(ctx context.Context, game string) (syscall.Signal, error) {
 	close(sig)
 	<-watched
 	switch {
-	case err != nil:
 	case status < 0:
 		io.WriteString(a.Out, leave) // a signal ended it before it could
 	case status > 0:
