@@ -153,6 +153,7 @@ type house struct {
 	home     []Row
 	list     []Row
 	listErr  error
+	listed   chan struct{} // if set, the list is given once it is closed
 	pictures map[string][]byte
 	handle   string
 	mark     string
@@ -196,8 +197,15 @@ func (h *house) times(call string) int {
 }
 
 func (h *house) Home() []Row { return h.home }
-func (h *house) Listed(context.Context) ([]Row, error) {
+func (h *house) Listed(ctx context.Context) ([]Row, error) {
 	h.note("list")
+	if h.listed != nil {
+		select {
+		case <-h.listed:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	return h.list, h.listErr
 }
 func (h *house) Picture(_ context.Context, game string) ([]byte, error) {
@@ -582,9 +590,17 @@ func TestPicturesAreFetchedForListedGamesAndKept(t *testing.T) {
 	h.mu.Lock()
 	h.asked = nil
 	h.mu.Unlock()
+	h.listed = make(chan struct{})
 	tr = open(t, h, dir, 80, 24, True)
-	if tr.frame(); tr.f.tiles[tr.f.sel].pic == nil || tr.f.tiles[tr.f.sel].picAt != -1 {
-		t.Error("wanted the floor to open on rustwake's kept picture, there from the first frame")
+	// The kept picture is there from the first frame, and stays as the list comes in.
+	for range 3 {
+		tr.frame()
+	}
+	close(h.listed)
+	for deadline := time.Now().Add(5 * time.Second); len(tr.f.tiles) != 4 && time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if tr.frame(); tr.f.tiles[tr.f.sel].pic == nil || tr.f.tiles[tr.f.sel].picAt != -1 {
+			t.Fatalf("wanted rustwake's kept picture up from the first frame, and with %d games it was not", len(tr.f.tiles))
+		}
 	}
 	tr.listed(4)
 	if h.count("picture breakshot")+h.count("picture rustwake") != 0 {
