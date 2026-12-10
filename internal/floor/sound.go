@@ -2,48 +2,113 @@ package floor
 
 import (
 	"errors"
+	"io/fs"
 	"math"
 	"math/rand/v2"
+	"os"
+	"path"
+	"runtime"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"glonk.dev/sound"
 )
 
-// Speaker plays the floor's sounds by name: key, pad, land, go, step and zoom. Nil in Config
-// plays none.
-type Speaker interface{ Cue(name string) }
+// Speaker plays the floor's sounds by name: key, pad, land, go, step and zoom. Open readies the
+// sound device for them the first time it is called; a sound asked for before the device is ready
+// is dropped. Nil in Config plays none.
+type Speaker interface {
+	Open()
+	Cue(name string)
+}
 
 // speaker is the floor's sounds on the machine's sound device. It has no Close: glonk.dev/sound's
 // ends sound for the whole program, so the device stays open, and silent, while a game plays its
 // own.
-type speaker struct{ on atomic.Pointer[live] }
+type speaker struct {
+	goos   string
+	getenv func(string) string
+	open   func(*sound.Mixer) error
+	once   sync.Once
+	on     atomic.Pointer[live]
+}
 
 type live struct {
 	m     *sound.Mixer
 	clips map[string]*sound.Clip
 }
 
-// OpenSpeaker starts opening the sound device and returns at once: a sound asked for before the
-// device is open is dropped, and nothing waits on it. Over SSH it opens none, since the sound would
-// play on the far machine. A device that will not open is silence, and no error.
-func OpenSpeaker(getenv func(string) string) Speaker { return listen(getenv, openDevice) }
+// NewSpeaker is the floor's sounds on this machine's sound device, opened by the first Open;
+// getenv reads tty1's environment.
+func NewSpeaker(getenv func(string) string) Speaker {
+	return &speaker{goos: runtime.GOOS, getenv: getenv, open: openDevice}
+}
 
-// listen is OpenSpeaker on the device open opens.
-func listen(getenv func(string) string, open func(*sound.Mixer) error) *speaker {
-	s := &speaker{}
-	if getenv("SSH_CONNECTION") != "" || getenv("SSH_TTY") != "" {
-		return s
-	}
-	go func() {
-		m := sound.NewMixer(8)
-		m.SetVolume(0.6)
-		if open(m) != nil {
+// Open starts opening the device the first time it is called, and returns at once: nothing waits
+// on it. Where no sound would reach the player it opens none. A device that will not open is
+// silence, and no error.
+func (s *speaker) Open() {
+	s.once.Do(func() {
+		if !audible(s.goos, s.getenv) {
 			return
 		}
-		s.on.Store(&live{m: m, clips: clips()})
-	}()
-	return s
+		go func() {
+			m := sound.NewMixer(8)
+			m.SetVolume(0.6)
+			if s.open(m) != nil {
+				return
+			}
+			s.on.Store(&live{m: m, clips: clips()})
+		}()
+	})
+}
+
+// audible says whether a sound played on goos reaches the player. Over SSH it would play on the far
+// machine. Off macOS, oto plays through a PulseAudio server, and with none goes on to libasound,
+// which writes its errors onto the floor's terminal and can hold a device a game then cannot open:
+// there a sound is heard only with a server to answer.
+func audible(goos string, getenv func(string) string) bool {
+	if getenv("SSH_CONNECTION") != "" || getenv("SSH_TTY") != "" {
+		return false
+	}
+	return goos == "darwin" || pulseServer(getenv)
+}
+
+// pulseServer says whether a PulseAudio server is there to answer, looked for where
+// jfreymuth/pulse v0.1.3, oto's way to one, looks: the servers PULSE_SERVER names, else
+// $XDG_RUNTIME_DIR/pulse/native. A server is seen by its socket's file, and nothing is connected;
+// one over TCP has no file, and is taken as none.
+func pulseServer(getenv func(string) string) bool {
+	servers := []string{path.Join(getenv("XDG_RUNTIME_DIR"), "pulse/native")}
+	if v := getenv("PULSE_SERVER"); v != "" {
+		servers = strings.Fields(v)
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		return false // pulse gives up without one
+	}
+	for _, s := range servers {
+		if rest, ok := strings.CutPrefix(s, "{"); ok {
+			name, after, ok := strings.Cut(rest, "}")
+			if !ok {
+				return false // pulse panics on it
+			}
+			if name != "" && name != host {
+				continue // pulse tries it only on the machine it names
+			}
+			s = after
+		}
+		p, unix := strings.CutPrefix(s, "unix:")
+		if !unix && !strings.HasPrefix(s, "/") {
+			continue // over TCP, or pulse/native with no runtime dir: taken as none
+		}
+		if fi, err := os.Stat(p); err == nil && fi.Mode().Type() == fs.ModeSocket {
+			return true
+		}
+	}
+	return false
 }
 
 // opener is glonk.dev/sound's Open. The test of openDevice's rule puts a stand-in here, so that a
@@ -83,7 +148,16 @@ func (f *Floor) cue(name string) {
 func (f *Floor) toggleSound() {
 	f.mute = !f.mute
 	hush(f.dir, f.mute)
-	f.cue("step")
+	f.wake()
+	f.cue("step") // the first time on, the device is still opening, and this may be dropped
+}
+
+// wake opens the device once the floor's sounds are on, and not before: open, it streams silence
+// all the while, and that can keep the machine from sleeping.
+func (f *Floor) wake() {
+	if f.speaker != nil && !f.mute {
+		f.speaker.Open()
+	}
 }
 
 // hush keeps in dir whether the floor's sounds are off, as choose keeps the intro's setting: a

@@ -110,9 +110,10 @@ type pages struct {
 	counter answer[arcade.Counter]
 	punchAt map[int]float64 // when a box of the card was found punched
 
-	cardSel, prizeSel, youSel int
-	prizeAt                   float64 // when the faced prize was redeemed
-	yes                       prize   // the prize a yes is asked for, at the price seen
+	cardSel, prizeSel int
+	youRow            string  // the row of You the player is on, by its name; none is the first
+	prizeAt           float64 // when the faced prize was redeemed
+	yes               prize   // the prize a yes is asked for, at the price seen
 
 	signStep    int  // 0 the email, 1 the code, 2 a handle
 	signing     bool // a sign-in's call is out; its answer always comes, as none is dropped
@@ -1247,6 +1248,26 @@ func (f *Floor) youRows() []string {
 	return []string{"plan", "intro", "sound", "signout"}
 }
 
+// youOrder is every row You can have, in its order.
+var youOrder = []string{"signin", "plan", "intro", "sound", "signout"}
+
+// youOn is the row of rows the player is on, and keeps it: by name, so that a row an answer brings
+// or takes moves nobody. On a row that went it is the nearest, the one before on a tie; never Sign
+// out from another, since Sound, just before it, is always there. None is the first.
+func (f *Floor) youOn(rows []string) string {
+	at := slices.Index(youOrder, f.youRow)
+	for d := 0; at >= 0 && d < len(youOrder); d++ {
+		for _, i := range []int{at - d, at + d} {
+			if i >= 0 && i < len(youOrder) && slices.Contains(rows, youOrder[i]) {
+				f.youRow = youOrder[i]
+				return f.youRow
+			}
+		}
+	}
+	f.youRow = rows[0]
+	return f.youRow
+}
+
 var rowLabels = map[string]string{"plan": "Plan", "intro": "Intro", "sound": "Sound", "signout": "Sign out"}
 
 // soundWords are the Sound row's choices, in its order: off is the second.
@@ -1299,7 +1320,7 @@ func (f *Floor) drawYou(fb *engine.FrameBuffer) {
 	l := f.pageLay(true)
 	x0, m := f.measure(78)
 	rows := f.youRows()
-	f.youSel = min(f.youSel, max(0, len(rows)-1))
+	on := f.youOn(rows)
 	var lines [][2]string
 	switch {
 	case !f.signedIn && f.refused != "":
@@ -1320,7 +1341,7 @@ func (f *Floor) drawYou(fb *engine.FrameBuffer) {
 	under := slices.DeleteFunc(slices.Clone(rows), func(r string) bool { return r == "signin" })
 	sh := f.sheet(cardH + 1 + 2*len(under))
 	border := plain
-	if f.signedIn && !f.profile.ok || !f.signedIn && rows[f.youSel] != "signin" {
+	if f.signedIn && !f.profile.ok || !f.signedIn && on != "signin" {
 		border = dim
 	}
 	f.drawBox(sh, rect{x0, 0, m, cardH}, border)
@@ -1345,7 +1366,7 @@ func (f *Floor) drawYou(fb *engine.FrameBuffer) {
 	for i, r := range under {
 		y := cardH + 1 + 2*i
 		label := rowLabels[r]
-		if r == rows[f.youSel] {
+		if r == on {
 			plateAt(sh, x0+1, y, len(label)+2, label, plain)
 			focus = y
 		} else {
@@ -1385,22 +1406,22 @@ func (f *Floor) drawYou(fb *engine.FrameBuffer) {
 				say(fb, x0+2, l.strip+i, line, plain)
 			}
 		}
-	case rows[f.youSel] == "plan" && f.field == nil:
+	case on == "plan" && f.field == nil:
 		say(fb, x0+2, l.strip, planLine, dim)
-	case rows[f.youSel] == "intro":
+	case on == "intro":
 		for i, line := range wrap(introSaid[f.introSet()], m-4) {
 			if i < 3 {
 				say(fb, x0+2, l.strip+i, line, dim)
 			}
 		}
-	case rows[f.youSel] == "sound" && f.mute:
+	case on == "sound" && f.mute:
 		say(fb, x0+2, l.strip, soundOff, dim)
-	case rows[f.youSel] == "sound":
+	case on == "sound":
 		say(fb, x0+2, l.strip, soundOn, dim)
 	}
 	pairs := [][2]string{kWalk, kTab, kHelp, kQuit}
 	switch {
-	case rows[f.youSel] == "intro" || rows[f.youSel] == "sound":
+	case on == "intro" || on == "sound":
 		pairs = [][2]string{kWalk, kChange, kTab, kHelp, kQuit}
 	case !f.signedIn && f.refused == "":
 		pairs = [][2]string{kSignIn, kWalk, kTab, kHelp, kQuit}
@@ -1468,16 +1489,17 @@ func (f *Floor) signInLine(fb *engine.FrameBuffer, x, y, w int, what string) {
 // keyYou is You's keys: walk the rows, edit the plan, sign out, or for a guest sign in.
 func (f *Floor) keyYou(k engine.Key, press bool) {
 	rows := f.youRows()
-	f.youSel = min(f.youSel, max(0, len(rows)-1)) // an answer this frame may have taken a row
+	on := f.youOn(rows) // an answer this frame may have brought or taken a row
+	i := slices.Index(rows, on)
 	switch k {
 	case engine.KeyUp, 'k':
-		if f.youSel > 0 {
-			f.youSel, f.strip = f.youSel-1, ""
+		if i > 0 {
+			f.youRow, f.strip = rows[i-1], ""
 			f.cue("step")
 		}
 	case engine.KeyDown, 'j':
-		if f.youSel < len(rows)-1 {
-			f.youSel, f.strip = f.youSel+1, ""
+		if i < len(rows)-1 {
+			f.youRow, f.strip = rows[i+1], ""
 			f.cue("step")
 		}
 	case engine.KeyLeft, 'h', engine.KeyRight, 'l':
@@ -1488,7 +1510,7 @@ func (f *Floor) keyYou(k engine.Key, press bool) {
 		if k == engine.KeyLeft || k == 'h' {
 			d = -1
 		}
-		switch rows[f.youSel] {
+		switch on {
 		case "intro":
 			if i := slices.Index(introWords, f.introSet()) + d; i >= 0 && i < len(introWords) {
 				f.setting = introWords[i]
@@ -1503,7 +1525,7 @@ func (f *Floor) keyYou(k engine.Key, press bool) {
 			}
 		}
 	case engine.KeyEnter:
-		if !press || f.busy || rows[f.youSel] == "intro" || rows[f.youSel] == "sound" {
+		if !press || f.busy || on == "intro" || on == "sound" {
 			return
 		}
 		if !f.signedIn {
@@ -1520,9 +1542,9 @@ func (f *Floor) keyYou(k engine.Key, press bool) {
 		case !f.signedIn:
 			f.signFrom = pgYou
 			f.focus(signSteps[f.signStep], "")
-		case rows[f.youSel] == "plan" && f.profile.ok:
+		case on == "plan" && f.profile.ok:
 			f.focus("plan", f.profile.v.Plan)
-		case rows[f.youSel] == "signout":
+		case on == "signout":
 			f.signOut()
 		}
 	}
@@ -1541,7 +1563,7 @@ func (f *Floor) signOut() {
 			}
 			if f.sit() || !f.signedIn {
 				f.forget()
-				f.youSel, f.signStep, f.email, f.code = 0, 0, "", ""
+				f.youRow, f.signStep, f.email, f.code = "", 0, "", ""
 			}
 			if err != nil {
 				said = err.Error()
@@ -1555,7 +1577,7 @@ func (f *Floor) signOut() {
 func (f *Floor) startSignIn() {
 	f.signFrom = f.page
 	f.setPage(pgYou, false)
-	f.signStep, f.code, f.youSel = 0, "", 0 // the field is on a guest's first row, the sign-in
+	f.signStep, f.code, f.youRow = 0, "", "signin" // the field is on the sign-in row
 	f.focus("email", f.email)
 }
 

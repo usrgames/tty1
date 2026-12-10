@@ -2,8 +2,10 @@ package floor
 
 import (
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -29,6 +31,8 @@ func (e *ear) Cue(name string) {
 	defer e.mu.Unlock()
 	e.heard = append(e.heard, name)
 }
+
+func (e *ear) Open() {}
 
 // took is what was asked since it was last read.
 func (e *ear) took() []string {
@@ -348,12 +352,13 @@ func TestTheSpeakerOutlivesAGame(t *testing.T) {
 func TestNoDeviceOverSSH(t *testing.T) {
 	for _, v := range []string{"SSH_CONNECTION", "SSH_TTY"} {
 		var opens atomic.Int32
-		s := listen(func(k string) string {
+		s := &speaker{goos: "darwin", getenv: func(k string) string {
 			if k == v {
 				return "x"
 			}
 			return ""
-		}, func(*sound.Mixer) error { opens.Add(1); return nil })
+		}, open: func(*sound.Mixer) error { opens.Add(1); return nil }}
+		s.Open()
 		time.Sleep(100 * time.Millisecond)
 		s.Cue("key")
 		if opens.Load() != 0 || s.on.Load() != nil {
@@ -368,15 +373,16 @@ func TestTheDeviceOpensInTheBackground(t *testing.T) {
 	gate := make(chan struct{})
 	var m *sound.Mixer
 	var opens atomic.Int32
-	start := time.Now()
-	s := listen(func(string) string { return "" }, func(got *sound.Mixer) error {
+	s := &speaker{goos: "darwin", getenv: func(string) string { return "" }, open: func(got *sound.Mixer) error {
 		opens.Add(1)
 		m = got
 		<-gate
 		return nil
-	})
+	}}
+	start := time.Now()
+	s.Open()
 	if time.Since(start) > 50*time.Millisecond {
-		t.Errorf("wanted OpenSpeaker to return at once, took %v", time.Since(start))
+		t.Errorf("wanted Open to return at once, took %v", time.Since(start))
 	}
 	s.Cue("key") // before the device: dropped
 	close(gate)
@@ -398,11 +404,154 @@ func TestTheDeviceOpensInTheBackground(t *testing.T) {
 		t.Errorf("wanted one open, got %d", opens.Load())
 	}
 
-	failed := listen(func(string) string { return "" }, func(*sound.Mixer) error { return errors.New("no device") })
+	failed := &speaker{goos: "darwin", getenv: func(string) string { return "" }, open: func(*sound.Mixer) error { return errors.New("no device") }}
+	failed.Open()
 	time.Sleep(100 * time.Millisecond)
 	failed.Cue("key")
 	if failed.on.Load() != nil {
 		t.Error("a device that did not open: wanted silence")
+	}
+}
+
+// Off macOS a sound is played only with a PulseAudio server to take it, found where
+// jfreymuth/pulse looks, by its socket's file: with none, oto would go on to libasound, whose
+// errors land on the floor's terminal. Over SSH, nowhere.
+func TestASoundIsPlayedOnlyWhereItIsHeard(t *testing.T) {
+	run, err := os.MkdirTemp("", "pa") // short: a socket's path is at most 104 bytes on macOS
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(run) })
+	sock := filepath.Join(run, "pulse", "native")
+	if err := os.Mkdir(filepath.Dir(sock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	plain := t.TempDir()
+	if err := os.Mkdir(filepath.Join(plain, "pulse"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plain, "pulse", "native"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	host, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what, goos string
+		env        map[string]string
+		want       bool
+	}{
+		{"macOS", "darwin", nil, true},
+		{"macOS over SSH", "darwin", map[string]string{"SSH_TTY": "/dev/ttys001"}, false},
+		{"Linux, no server", "linux", nil, false},
+		{"Linux, the runtime dir's server", "linux", map[string]string{"XDG_RUNTIME_DIR": run}, true},
+		{"Linux over SSH, a server", "linux", map[string]string{"XDG_RUNTIME_DIR": run, "SSH_CONNECTION": "x"}, false},
+		{"Linux, a runtime dir with none", "linux", map[string]string{"XDG_RUNTIME_DIR": t.TempDir()}, false},
+		{"Linux, a file where the socket goes", "linux", map[string]string{"XDG_RUNTIME_DIR": plain}, false},
+		{"PULSE_SERVER, unix:", "linux", map[string]string{"PULSE_SERVER": "unix:" + sock}, true},
+		{"PULSE_SERVER, a path", "linux", map[string]string{"PULSE_SERVER": sock}, true},
+		{"PULSE_SERVER over TCP, in place of the runtime dir's", "linux", map[string]string{"PULSE_SERVER": "tcp:localhost:4713", "XDG_RUNTIME_DIR": run}, false},
+		{"PULSE_SERVER, the second of two", "linux", map[string]string{"PULSE_SERVER": "tcp:localhost:4713 unix:" + sock}, true},
+		{"PULSE_SERVER, this machine's", "linux", map[string]string{"PULSE_SERVER": "{" + host + "}unix:" + sock}, true},
+		{"PULSE_SERVER, another machine's", "linux", map[string]string{"PULSE_SERVER": "{not-" + host + "}unix:" + sock}, false},
+		{"PULSE_SERVER, one pulse would panic on", "linux", map[string]string{"PULSE_SERVER": "{" + host + " unix:" + sock}, false},
+	} {
+		if got := audible(c.goos, func(k string) string { return c.env[k] }); got != c.want {
+			t.Errorf("%s: wanted %v, got %v", c.what, c.want, got)
+		}
+	}
+	var opens atomic.Int32
+	s := &speaker{goos: "linux", getenv: func(string) string { return "" }, open: func(*sound.Mixer) error { opens.Add(1); return nil }}
+	s.Open()
+	time.Sleep(100 * time.Millisecond)
+	if opens.Load() != 0 {
+		t.Errorf("Linux with no server: wanted no device opened, got %d", opens.Load())
+	}
+	if ns := NewSpeaker(func(string) string { return "" }).(*speaker); ns.goos != runtime.GOOS {
+		t.Errorf("wanted NewSpeaker's sound looked for on %s, got %s", runtime.GOOS, ns.goos)
+	}
+}
+
+// The device opens once the floor's sounds are on, and not before, since open it streams silence
+// all the while: at the start if floor.json keeps them on, else the first time the player turns
+// them on, with M or the Sound row. Once, however often they are turned after.
+func TestTheDeviceOpensOnlyWithTheSoundOn(t *testing.T) {
+	m := func(n int) func(*trip) {
+		return func(tr *trip) {
+			for range n {
+				tr.press('m')
+			}
+		}
+	}
+	for _, c := range []struct {
+		what string
+		off  bool
+		turn func(*trip)
+		want int32
+	}{
+		{"off at the start", true, m(0), 0},
+		{"turned on with M", true, m(1), 1},
+		{"turned on with the Sound row", true, func(tr *trip) {
+			tr.to('6', "You", shows("Sound"))
+			tr.press(engine.KeyDown)
+			tr.press(engine.KeyDown)
+			tr.press(engine.KeyLeft)
+		}, 1},
+		{"turned on, off and on again", true, m(3), 1},
+		{"on at the start", false, m(0), 1},
+		{"on at the start, off and on again", false, m(2), 1},
+	} {
+		dir := t.TempDir()
+		hush(dir, c.off)
+		var opens atomic.Int32
+		s := &speaker{goos: "darwin", getenv: func(string) string { return "" }, open: func(*sound.Mixer) error { opens.Add(1); return nil }}
+		f := New(&house{list: three()}, Config{Dir: dir, Now: func() time.Time { return day9 }, Speaker: s})
+		t.Cleanup(f.Close)
+		fb, err := engine.NewFrameBuffer(80, 24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.Resize(80, 24)
+		tr := &trip{t: t, f: f, kb: engine.NewKeyboard(), fb: fb}
+		tr.listed(3)
+		c.turn(tr)
+		if f.mute != (c.want == 0) {
+			t.Fatalf("%s: wanted the sound on %v, got mute %v", c.what, c.want > 0, f.mute)
+		}
+		for deadline := time.Now().Add(5 * time.Second); c.want > 0 && s.on.Load() == nil; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: waited 5 s for the device", c.what)
+			}
+		}
+		time.Sleep(100 * time.Millisecond) // for an open that should not come
+		if got := opens.Load(); got != c.want {
+			t.Errorf("%s: wanted %d opens, got %d", c.what, c.want, got)
+		}
+	}
+}
+
+// A field focused keeps M whatever the window's size: typed, or dropped while the window is under
+// the least, and never the sound turned off.
+func TestAFieldKeepsMInATooSmallWindow(t *testing.T) {
+	tr := open(t, aDay(), t.TempDir(), 120, 40, True)
+	tr.listed(3)
+	tr.to('6', "You", func(string) bool { return tr.f.profile.ok })
+	tr.press(engine.KeyEnter)
+	if tr.f.fieldFor != "plan" {
+		t.Fatalf("wanted the plan's field, got %q", tr.f.fieldFor)
+	}
+	was := tr.f.field.Text
+	tr.Resize(50, 10)
+	tr.press('m')
+	tr.Resize(120, 40)
+	if tr.f.mute || tr.f.fieldFor != "plan" || tr.f.field.Text != was {
+		t.Errorf("M in the plan's field, the window too small: wanted it dropped and the sound kept on, got mute %v, field %q with %q", tr.f.mute, tr.f.fieldFor, tr.f.field.Text)
 	}
 }
 
