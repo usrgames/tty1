@@ -52,13 +52,13 @@ func TestOnlyAStillOfASaneSizeIsDecoded(t *testing.T) {
 	gif.Encode(&gifs, image.NewPaletted(image.Rect(0, 0, 8, 8), color.Palette{color.Black}), nil)
 	heavy := append(still(t, 8, 8), make([]byte, fetch.MaxPicture)...)
 	for what, data := range map[string][]byte{
-		"nothing":                      nil,
-		"words":                        []byte("<html>not a picture</html>"),
-		"a GIF":                        gifs.Bytes(),
-		"wider than a still":           still(t, 1321, 8),
-		"taller than a still":          still(t, 8, 673),
-		"more bytes than a still has":  heavy,
-		"a PNG cut short":              still(t, 132, 68)[:200],
+		"nothing":                     nil,
+		"words":                       []byte("<html>not a picture</html>"),
+		"a GIF":                       gifs.Bytes(),
+		"wider than a still":          still(t, 1321, 8),
+		"taller than a still":         still(t, 8, 673),
+		"more bytes than a still has": heavy,
+		"a PNG cut short":             still(t, 132, 68)[:200],
 	} {
 		if _, err := decode(data); err == nil {
 			t.Errorf("%s: decoded, wanted it refused", what)
