@@ -12,7 +12,7 @@ tty1 doctor             # say what this terminal can do
 tty1 man rustwake       # a game's manual page, or tty1's own with no name
 ```
 
-`tty1` alone, in a terminal, opens the floor: a wall of the games to walk with the arrows or `h` `j` `k` `l`, the one you face in its own colours and its picture. Enter plays it, bringing it home or up to date first, and the floor comes back when the game ends. `+` and `-` choose one to three columns, `?` shows the keys, and `q` quits. Signed in, the wall also shows today's best, yours and your stamps. `Tab` and `Shift+Tab` step the floor's pages, and `1` to `6` go to one: Games, the wall; Today, your day on one sheet; Boards, today's best of each game beside its picture; Card, this week's card; Prizes, the counter; and You, your profile, your plan and signing out. `Esc` goes back a step, and then to Games. A guest signs in on You, or with `S` from any page, as `tty1 login` signs in. Off a terminal, `tty1` alone prints its help.
+`tty1` alone, in a terminal, opens the floor: a wall of the games to walk with the arrows or `h` `j` `k` `l`, the one you face in its own colours and its picture. Enter plays it, bringing it home or up to date first, and the floor comes back when the game ends. `+` and `-` choose one to three columns, `?` shows the keys, and `q` quits. Signed in, the wall also shows today's best, yours and your stamps. `Tab` and `Shift+Tab` step the floor's pages, and `1` to `6` go to one: Games, the wall; Today, your day on one sheet; Boards, today's best of each game beside its picture; Card, this week's card; Prizes, the counter; and You, your profile, your plan, the sound and signing out. `Esc` goes back a step, and then to Games. A guest signs in on You, or with `S` from any page, as `tty1 login` signs in. The title and the floor make their sounds. `M` turns them off, or on again, from any page, as the Sound row on the You page does; in a field it is typed. Over SSH there are none. Off a terminal, `tty1` alone prints its help.
 
 `tty1 run rustwake` does the same as `tty1 rustwake`. A command's own name, such as `ls`, is always the command and never a game's.
 
@@ -104,7 +104,7 @@ It says what the page `/terminals` of usr.games says, in the page's words. A tes
 | The list of games | `https://usr.games/etc/games.json` |
 | A game's releases | `https://github.com/usrgames/NAME.6/releases`: each game's own repository is private, and its releases are published from one beside it, named for its manual page |
 | `tty1`'s own releases | `https://github.com/usrgames/tty1/releases` |
-| What the floor keeps | `~/.local/share/tty1/floor.json`: the games started today, the games it has shown, and which release each kept picture is of; the pictures, from the site, in `pictures/` beside it |
+| What the floor keeps | `~/.local/share/tty1/floor.json`: the games started today, the games it has shown, which release each kept picture is of, and whether its sounds are on or off; the pictures, from the site, in `pictures/` beside it |
 | Your session, if you are signed in | `~/.local/share/tty1/session.json`: the relay, your handle, and the token that stands for you there, mode `0600` |
 | Where you sign in | `https://relay.usr.games` |
 
@@ -154,9 +154,9 @@ That is a choice. No library outside this repository can change what `tty1` trus
 - **Fuzzing.** `make fuzz` throws made-up signatures at the reader: it must refuse them and never crash.
 - **A stand-in for the network.** The commands are tested against a local server that plays the site and the releases, with releases signed inside the test. Every way an install has to stop is tried, and each time the game that was there must still run.
 
-## One dependency
+## Dependencies
 
-`tty1` depends on [glonk](https://glonk.dev), the engine the games are built on, for the floor and for the question `doctor` asks the terminal. The packages that decide what is installed and run (`release`, `unpack`, `version`, `fetch` and `shelf`) import the standard library alone, and a test holds that.
+`tty1` depends on [glonk](https://glonk.dev), the engine the games are built on, for the floor and for the question `doctor` asks the terminal, and on glonk's sound module, `glonk.dev/sound`, for the floor's sounds. Through that module, `tty1` for Linux needs glibc, as the games do. The packages that decide what is installed and run (`release`, `unpack`, `version`, `fetch` and `shelf`) import the standard library alone, and a test holds that.
 
 ## Working on it
 
