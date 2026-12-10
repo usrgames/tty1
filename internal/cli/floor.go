@@ -63,7 +63,8 @@ func (a *App) Floor(ctx context.Context, screen engine.Config) int {
 
 	s := &asked{a: a}
 	c := a.floorConfig(colours)
-	c.Intro, c.Version, c.Glass = a.opening(colours, out), a.Version, out
+	c.Intro, c.Word, c.Slow = a.opening(colours, out)
+	c.Version, c.Glass = a.Version, out
 	f := floor.New(s, c)
 	defer f.Close()
 	for {
@@ -75,6 +76,7 @@ func (a *App) Floor(ctx context.Context, screen engine.Config) int {
 		}
 		game := f.Play()
 		if game == "" {
+			io.WriteString(out, syncEnd) // a Run ended before its first frame left the update on
 			return 0
 		}
 		a.hold(out, fd, f.Still())
@@ -96,13 +98,16 @@ func (a *App) Floor(ctx context.Context, screen engine.Config) int {
 }
 
 // opening is how the floor opens: off away from a terminal, and otherwise by TTY1_INTRO, what
-// floor.json keeps, the day, this version, NO_COLOR and how long the terminal takes to answer.
-func (a *App) opening(colours floor.Colours, out io.Writer) floor.Form {
+// floor.json keeps, the day, this version, NO_COLOR and how long the terminal takes to answer. It
+// also returns the word and the answer's slowness the floor reads the form again by, once the
+// You page changes the setting.
+func (a *App) opening(colours floor.Colours, out io.Writer) (floor.Form, string, bool) {
 	if !isTerminal(a.In) || !isTerminal(out) {
-		return floor.Off
+		return floor.Off, "off", false // whatever the setting: there is no terminal to open on
 	}
 	_, slow, _ := a.probe() // only its time is read here: Run asks the terminal its own questions
-	return floor.Opening(a.Shelf.Dir(), a.env("TTY1_INTRO"), a.Now(), a.Version, colours == floor.None, slow)
+	word := a.env("TTY1_INTRO")
+	return floor.Opening(a.Shelf.Dir(), word, a.Now(), a.Version, colours == floor.None, slow), word, slow
 }
 
 // probe asks the terminal what it can do, once, and says whether its answer was slow and
@@ -132,8 +137,9 @@ func (a *App) hold(out io.Writer, fd int, still []byte) {
 
 // onCard starts a game named alone on a terminal as the floor does: its card holds the screen
 // until the game can start, then the game runs as tty1's child on the card's still, and tty1
-// ends with the game's exit status. Esc on the card goes back to the shell.
-func (a *App) onCard(ctx context.Context, t engine.Terminal, slow bool, name, program string, args []string) int {
+// ends with the game's exit status, as tty1 run would. Esc, Ctrl-C or a signal on the card goes
+// back to the shell, with status 0.
+func (a *App) onCard(ctx context.Context, t engine.Terminal, slow bool, name, program string) int {
 	colours := floor.ColoursOf(a.env("NO_COLOR"), a.env("COLORTERM"))
 	screen := engine.Config{FPS: 60, Colors: engine.ColorsTrue, Input: a.In, Output: a.Out}
 	if colours == floor.Palette256 {
@@ -160,28 +166,33 @@ func (a *App) onCard(ctx context.Context, t engine.Terminal, slow bool, name, pr
 	io.WriteString(a.Out, syncBegin)
 	err := engine.Run(ctx, card, screen)
 	card.Close() // the token's call is over, and g is the card's
-	if err != nil {
+	// A card that did not end ready for its game is stopped, by a key or a signal. The update is
+	// ended here, since a Run that ended before its first frame left it on.
+	if err != nil || card.Stopped() {
 		io.WriteString(a.Out, syncEnd)
-		return a.status(err)
-	}
-	if card.Stopped() {
-		return 0
+		if err != nil && ctx.Err() == nil {
+			return a.status(err)
+		}
+		return 0 // the signal ctx was ended by was for the card, which it stopped
 	}
 	a.hold(a.Out, fd, card.Still())
-	end, status, err := a.childOf(ctx, name, program, args, &g)
-	if err != nil {
+	// A signal passed on to the game is the game's to answer: tty1 ends as the game does.
+	_, status, err := a.childOf(ctx, name, program, nil, &g, false)
+	// A game that could not start, or ended badly, may not have let go of the screen tty1 held
+	// for it; one that ended well let go itself, and another let-go could move the cursor.
+	// shortcut: a game that ends well without having taken the screen leaves it held, and none
+	// is known; if one is, tty1 lets go after every game and the cursor may move.
+	if err != nil || status > 0 {
 		io.WriteString(a.Out, letGo)
 	}
 	if terr == nil {
 		_ = term.Restore(fd, saved)
 	}
 	switch {
-	case end != 0:
-		return 128 + int(end)
 	case err != nil:
 		return a.status(err)
 	case status < 0:
-		return 1 // ended by a signal of its own, whose number Child does not say
+		return 128 - status // as the signal that ended the game would have ended tty1
 	}
 	return status
 }
@@ -199,14 +210,15 @@ func (a *App) child(ctx context.Context, game string, g *grant) (syscall.Signal,
 	if !ok {
 		return 0, 0, fmt.Errorf("%s is not home.", game)
 	}
-	return a.childOf(ctx, game, program, nil, g)
+	return a.childOf(ctx, game, program, nil, g, true)
 }
 
-// childOf starts a game as a child of tty1 and waits for it to end. A SIGTERM or SIGHUP tty1 is
-// sent meanwhile is passed on to the game and returned once it has ended. It returns the game's
-// exit status, below 0 for a game a signal ended, after which tty1 turns off what it left on; its
-// error says why the game could not start.
-func (a *App) childOf(ctx context.Context, game, program string, args []string, g *grant) (syscall.Signal, int, error) {
+// childOf starts a game as a child of tty1 and waits for it to end, told it was started from the
+// floor if it was. A SIGTERM or SIGHUP tty1 is sent meanwhile is passed on to the game and
+// returned once it has ended. It returns the game's exit status, minus the signal's number for a
+// game a signal ended, after which tty1 turns off what it left on; its error says why the game
+// could not start.
+func (a *App) childOf(ctx context.Context, game, program string, args []string, g *grant, fromFloor bool) (syscall.Signal, int, error) {
 	// The game has the terminal: a key that stops a program stops the game, and tty1 waits for it.
 	sig := make(chan os.Signal, 4)
 	signal.Notify(sig, os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
@@ -229,7 +241,10 @@ func (a *App) childOf(ctx context.Context, game, program string, args []string, 
 	b := *a
 	b.Exec = func(path string, args, env []string) error {
 		var err error
-		status, err = a.Child(path, args, append(env, "TTY1_FLOOR=1"), pass)
+		if fromFloor {
+			env = append(env, "TTY1_FLOOR=1")
+		}
+		status, err = a.Child(path, args, env, pass)
 		return err
 	}
 	err := b.start(ctx, game, program, args, g)

@@ -141,7 +141,8 @@ func TestTheDayIsMarkedWhenEnterStartsDevelop(t *testing.T) {
 }
 
 // The You page's Intro row, a player's and a guest's: Left and Right walk full, still, short and
-// off, each kept at once and said in the strip, and choosing full forgets the day it played.
+// off, each kept at once and said in the strip, and choosing full forgets the day it played. The
+// cards after take the form the setting gives, as Opening reads it.
 func TestTheIntroIsSetOnYou(t *testing.T) {
 	for _, h := range []*house{aDay(), {list: three()}} {
 		tr := open(t, h, t.TempDir(), 80, 24, True)
@@ -157,16 +158,17 @@ func TestTheIntroIsSetOnYou(t *testing.T) {
 			k    engine.Key
 			word string
 			said string
+			form Form // the cards' from now on
 		}{
-			{engine.KeyRight, "still", "The title holds still and the floor comes in whole steps."},
-			{engine.KeyRight, "short", "The title is there at once, and the floor soon after."},
-			{engine.KeyRight, "off", "No title. The floor is there at once."},
-			{engine.KeyRight, "off", "No title. The floor is there at once."},
-			{engine.KeyLeft, "short", "The title is there at once, and the floor soon after."},
+			{engine.KeyRight, "still", "The title holds still and the floor comes in whole steps.", Still},
+			{engine.KeyRight, "short", "The title is there at once, and the floor soon after.", Short},
+			{engine.KeyRight, "off", "No title. The floor is there at once.", Off},
+			{engine.KeyRight, "off", "No title. The floor is there at once.", Off},
+			{engine.KeyLeft, "short", "The title is there at once, and the floor soon after.", Short},
 		} {
 			tr.press(step.k)
-			if s := load(tr.f.dir); s.Intro != step.word || s.IntroDay != "2026-12-09" {
-				t.Errorf("%v: wanted %s kept with the day, got %+v", step.k, step.word, s)
+			if s := load(tr.f.dir); s.Intro != step.word || s.IntroDay != "2026-12-09" || tr.f.form != step.form {
+				t.Errorf("%v: wanted %s kept with the day and form %d, got %+v and %d", step.k, step.word, step.form, s, tr.f.form)
 			}
 			if screen := tr.fb.String(); !strings.Contains(screen, step.said) || !strings.Contains(screen, "←→ change") {
 				t.Errorf("%v: wanted %q in the strip, got\n%s", step.k, step.said, screen)
@@ -174,11 +176,26 @@ func TestTheIntroIsSetOnYou(t *testing.T) {
 		}
 		tr.press(engine.KeyLeft)
 		tr.press(engine.KeyLeft)
-		if s := load(tr.f.dir); s.Intro != "full" || s.IntroDay != "" {
-			t.Errorf("wanted full kept and the day forgotten, got %+v", s)
+		if s := load(tr.f.dir); s.Intro != "full" || s.IntroDay != "" || tr.f.form != Full {
+			t.Errorf("wanted full kept, the day forgotten and the cards' form full, got %+v and %d", s, tr.f.form)
 		}
 		if tr.press(engine.KeyEnter); tr.f.field != nil || tr.f.busy {
 			t.Error("Enter on the Intro row did something")
+		}
+		// As Opening reads it: TTY1_INTRO goes before the setting, and a slow terminal or
+		// NO_COLOR holds the cards still.
+		tr.f.word = "off"
+		if tr.press(engine.KeyRight); tr.f.form != Off {
+			t.Errorf("TTY1_INTRO=off, still set: wanted the cards' form off, got %d", tr.f.form)
+		}
+		tr.f.word, tr.f.slow = "", true
+		if tr.press(engine.KeyLeft); tr.f.form != Still {
+			t.Errorf("a slow terminal, full set: wanted the cards' form still, got %d", tr.f.form)
+		}
+		tr.f.slow, tr.f.colours = false, None
+		tr.press(engine.KeyRight)
+		if tr.press(engine.KeyRight); tr.f.form != Still {
+			t.Errorf("NO_COLOR, short set: wanted the cards' form still, got %d", tr.f.form)
 		}
 	}
 }

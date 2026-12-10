@@ -154,6 +154,10 @@ type Config struct {
 	Elsewhere string
 	// Intro is how the floor opens: Opening's form. The zero Form, Off, is the floor at once.
 	Intro Form
+	// Word is TTY1_INTRO, and Slow whether the terminal was slow to answer: with NO_COLOR, what
+	// Opening reads the form again by once the You page changes the setting, for the cards after.
+	Word string
+	Slow bool
 	// Version is this tty1's, noted with the day the full form played.
 	Version string
 	// Clock is the wall clock the title, the reveal and the card are timed by; nil is time.Now.
@@ -202,6 +206,8 @@ type Floor struct {
 
 	// How the floor opens, and the game card before a game.
 	form     Form
+	word     string // TTY1_INTRO
+	slow     bool   // the terminal was slow to answer
 	version  string
 	clock    func() time.Time
 	glass    io.Writer
@@ -270,6 +276,7 @@ const (
 func New(t Tty1, c Config) *Floor {
 	f := &Floor{tty1: t, dir: c.Dir, now: c.Now, colours: c.Colours, elsewhere: c.Elsewhere, moveAt: -99, slideAt: -99}
 	f.form, f.version, f.clock, f.glass, f.stage = c.Intro, c.Version, c.Clock, c.Glass, stWhole
+	f.word, f.slow = c.Word, c.Slow
 	if f.clock == nil {
 		f.clock = time.Now
 	}
