@@ -253,7 +253,8 @@ func (s *asked) Bring(ctx context.Context, game string, progress func(done, of i
 	b.Out, b.Err, b.progress = io.Discard, io.Discard, progress
 	if err := b.bring(ctx, game, false, io.Discard, games, all, nil); err != nil {
 		// A game home that could not be brought up to date still plays, as tty1 NAME starts it.
-		if _, home := s.a.home(game); home && ctx.Err() == nil {
+		// Esc is the floor's: it starts nothing once the bringing was stopped.
+		if _, home := s.a.home(game); home {
 			return nil
 		}
 		return errors.New(printed(err))
