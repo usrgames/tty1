@@ -364,42 +364,49 @@ func TestAGameThatCannotComeUpToTheListStartsAsItIs(t *testing.T) {
 
 // Esc stops a download half done, and nothing of it is left.
 func TestEscStopsAGameComingHomeAndLeavesNothing(t *testing.T) {
-	w := newWorld(t)
-	onTheFloor(t, w)
-	half := make(chan struct{}, 1)
-	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		body, ok := w.files["/usrgames"+r.URL.Path]
-		if !ok {
-			http.NotFound(rw, r)
-			return
+	// putt is not home; rustwake is, and older than the list, so it is being brought up to it.
+	for _, game := range []string{"putt", "rustwake"} {
+		w := newWorld(t)
+		onTheFloor(t, w)
+		w.files["/etc/games.json"] = bytes.Replace(w.files["/etc/games.json"], []byte(`"v0.3.1"`), []byte(`"v0.3.2"`), 1)
+		w.publish("rustwake", "v0.3.2", rel{})
+		half := make(chan struct{}, 1)
+		srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			body, ok := w.files["/usrgames"+r.URL.Path]
+			if !ok {
+				http.NotFound(rw, r)
+				return
+			}
+			if !strings.HasSuffix(r.URL.Path, ".tar.gz") {
+				rw.Write(body)
+				return
+			}
+			rw.Header().Set("Content-Length", fmt.Sprint(len(body)))
+			rw.Write(body[:len(body)/2])
+			rw.(http.Flusher).Flush()
+			half <- struct{}{}
+			<-r.Context().Done()
+		}))
+		t.Cleanup(srv.Close)
+		w.app.Net.Releases = srv.URL
+		wk := w.floor(80, 24)
+		wk.listed(w, 3)
+		if game == "putt" {
+			wk.press(engine.KeyUp)
 		}
-		if !strings.HasSuffix(r.URL.Path, ".tar.gz") {
-			rw.Write(body)
-			return
+		wk.press(engine.KeyEnter)
+		<-half
+		wk.until("the download", func(s string) bool { return strings.Contains(s, "Bringing "+game+" home...  ") })
+		wk.press(engine.KeyEscape)
+		screen := wk.until("the stop", func(s string) bool { return !strings.Contains(s, "Bringing") })
+		if wk.f.Play() != "" || strings.Contains(screen, game+" home") {
+			t.Errorf("%s: wanted nothing started or said after Esc, got %q and\n%s", game, wk.f.Play(), screen)
 		}
-		rw.Header().Set("Content-Length", fmt.Sprint(len(body)))
-		rw.Write(body[:len(body)/2])
-		rw.(http.Flusher).Flush()
-		half <- struct{}{}
-		<-r.Context().Done()
-	}))
-	t.Cleanup(srv.Close)
-	w.app.Net.Releases = srv.URL
-	wk := w.floor(80, 24)
-	wk.listed(w, 3)
-	wk.press(engine.KeyUp)
-	wk.press(engine.KeyEnter)
-	<-half
-	wk.until("the download", func(s string) bool { return strings.Contains(s, "Bringing putt home...  ") })
-	wk.press(engine.KeyEscape)
-	screen := wk.until("the stop", func(s string) bool { return !strings.Contains(s, "Bringing") })
-	if wk.f.Play() != "" || strings.Contains(screen, "putt home") {
-		t.Errorf("wanted nothing started or said after Esc, got %q and\n%s", wk.f.Play(), screen)
+		if v, _ := w.app.Shelf.Version(game); game == "putt" && v != "" || game == "rustwake" && v != "v0.3.1" {
+			t.Errorf("%s: wanted it left as it was, got %q", game, v)
+		}
+		w.clean()
 	}
-	if _, ok := w.app.Shelf.Version("putt"); ok {
-		t.Error("putt was installed though stopped")
-	}
-	w.clean()
 }
 
 // A download says how much of it has come, from nothing to the whole archive.
