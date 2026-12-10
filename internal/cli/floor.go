@@ -36,11 +36,12 @@ const (
 	letGo     = "\x1b[?7h\x1b[?25h\x1b[?1049l"
 )
 
-// saveCursor and restoreCursor keep the cursor where a game left it across a let-go.
-const (
-	saveCursor    = "\x1b7"
-	restoreCursor = "\x1b8"
-)
+// letGoAfterWords lets go after a game that ended badly, with the cursor where its words left it.
+// Entering the alternate screen first saves the cursor where the game left it, if the game had let
+// go, so the let-go's restore puts it back there; if it had not, the entry does nothing or saves on
+// the alternate screen, and the hold's saved cursor comes back. The synchronized update hides the
+// blank alternate screen between the two.
+const letGoAfterWords = syncBegin + "\x1b[?1049h" + letGo + syncEnd
 
 // slowAnswer is how long the terminal may take to answer the Probe before the floor opens in the
 // still form: the link to it is slow, and a reveal of scattered cells would come in late.
@@ -245,16 +246,16 @@ func (a *App) onCard(ctx context.Context, t engine.Terminal, slow bool, name, pr
 	h := a.hold(a.Out, fd, saved, card.Still())
 	end, status, err := a.childOf(ctx, name, program, nil, &g, false, h)
 	// A game that could not start may not have let go of the screen tty1 held for it, nor one
-	// that ended badly. One that ended badly may have let go and said why: its cursor is kept
-	// across the let-go, which would put it back where the hold was, and the shell's prompt over
-	// those words. One that ended well let go itself, and a let-go could move the cursor.
+	// that ended badly. One that ended badly may have let go and said why: a plain let-go would
+	// put the cursor back where the hold was, and the shell's prompt over those words. One that
+	// ended well let go itself, and a let-go could move the cursor.
 	// shortcut: a game that ends well without having taken the screen leaves it held, and none
 	// is known; if one is, tty1 lets go after every game and the cursor may move.
 	switch {
 	case err != nil:
 		io.WriteString(a.Out, letGo)
 	case status > 0:
-		io.WriteString(a.Out, saveCursor+letGo+restoreCursor)
+		io.WriteString(a.Out, letGoAfterWords)
 	}
 	h.release()
 	// A signal passed on to the game is the game's to answer: tty1 ends as the game does.
