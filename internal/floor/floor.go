@@ -253,9 +253,14 @@ func (f *Floor) setRows(rows []Row, s state) {
 	if f.sel < len(f.tiles) {
 		faced = f.tiles[f.sel].Name
 	}
-	had := map[string]tile{}
+	had, drawn := map[string]tile{}, map[string]bool{}
 	for _, t := range f.tiles {
 		had[t.Name] = t
+	}
+	for _, i := range f.drawn {
+		if i < len(f.tiles) {
+			drawn[f.tiles[i].Name] = true
+		}
 	}
 	f.tiles, f.sel = nil, 0
 	for _, r := range rows {
@@ -268,6 +273,13 @@ func (f *Floor) setRows(rows []Row, s state) {
 			f.sel = len(f.tiles)
 		}
 		f.tiles = append(f.tiles, t)
+	}
+	// What the last frame drew, at the tiles' new places: its pictures are not dropped and read again.
+	f.drawn = f.drawn[:0]
+	for i, t := range f.tiles {
+		if drawn[t.Name] {
+			f.drawn = append(f.drawn, i)
+		}
 	}
 	for _, t := range f.tiles {
 		if v, ok := s.Pictures[t.Name]; !t.Listed || ok && v == t.Version {
