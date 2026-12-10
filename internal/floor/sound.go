@@ -85,16 +85,18 @@ func pulseServer(getenv func(string) string) bool {
 	if v := getenv("PULSE_SERVER"); v != "" {
 		servers = strings.Fields(v)
 	}
+	for _, s := range servers {
+		if strings.HasPrefix(s, "{") && !strings.Contains(s, "}") {
+			return false // pulse reads every server before it tries one, and panics on this
+		}
+	}
 	host, err := os.Hostname()
 	if err != nil {
 		return false // pulse gives up without one
 	}
 	for _, s := range servers {
 		if rest, ok := strings.CutPrefix(s, "{"); ok {
-			name, after, ok := strings.Cut(rest, "}")
-			if !ok {
-				return false // pulse panics on it
-			}
+			name, after, _ := strings.Cut(rest, "}")
 			if name != "" && name != host {
 				continue // pulse tries it only on the machine it names
 			}

@@ -862,6 +862,35 @@ func TestTheYouRowStaysPutAsRowsComeAndGo(t *testing.T) {
 	}
 }
 
+// While the window is too small to show a field, the field keeps its keys: q, ?, M and a digit are
+// dropped, not acted on, and the field and its text stay as they were. Esc still leaves it.
+func TestAFieldKeepsItsKeysInATooSmallWindow(t *testing.T) {
+	tr := open(t, aDay(), t.TempDir(), 120, 40, True)
+	tr.listed(3)
+	tr.to('6', "You", func(string) bool { return tr.f.profile.ok })
+	tr.press(engine.KeyEnter)
+	if tr.f.fieldFor != "plan" {
+		t.Fatalf("wanted the plan's field, got %q", tr.f.fieldFor)
+	}
+	was := tr.f.field.Text
+	tr.Resize(50, 10)
+	for _, k := range []engine.Key{'q', '?', 'm', '2'} {
+		err := tr.press(k)
+		text := ""
+		if tr.f.field != nil {
+			text = tr.f.field.Text
+		}
+		if err != nil || tr.f.help || tr.f.mute || tr.f.page != pgYou || tr.f.fieldFor != "plan" || text != was {
+			t.Errorf("%c in the plan's field, the window too small: wanted it dropped, got %v, help %v, mute %v, page %d, field %q with %q",
+				k, err, tr.f.help, tr.f.mute, tr.f.page, tr.f.fieldFor, text)
+		}
+	}
+	tr.press(engine.KeyEscape)
+	if tr.f.field != nil {
+		t.Errorf("Esc in the plan's field, the window too small: wanted the field left, got %q", tr.f.fieldFor)
+	}
+}
+
 // A sign-in started on You comes back to You, whatever page an earlier one started from.
 func TestASignInFromYouStaysOnYou(t *testing.T) {
 	h := &house{list: three()}

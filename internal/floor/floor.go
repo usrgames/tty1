@@ -752,6 +752,8 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 		// A game being brought home holds the floor on it.
 		held := f.tooSmall() || f.bringing != ""
 		switch {
+		case f.field != nil && e.Key != engine.KeyEscape:
+			continue // the window is too small to show the field: a key meant for it is dropped
 		case e.Key == engine.KeyTab && !held:
 			d := 1
 			if e.Mods&engine.ModShift != 0 {
@@ -778,8 +780,8 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 				f.cue("zoom")
 			}
 			continue
-		case (e.Key == 'm' || e.Key == 'M') && f.field == nil:
-			f.toggleSound() // a field focused takes M as a letter, or drops it while too small
+		case e.Key == 'm' || e.Key == 'M':
+			f.toggleSound() // a field focused has every key, so M is typed there
 			continue
 		case held:
 			continue
