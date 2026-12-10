@@ -202,13 +202,14 @@ func (f *Floor) drawWall(fb *engine.FrameBuffer) {
 		} else {
 			f.tileWords(fb, l, r, i, far)
 		}
-		if l.words || g.pic == nil {
+		if l.words || g.pic == nil || f.stage < stPicture {
 			continue
 		}
 		drawPicture(fb, g.pic, r)
 		// Only the part in the window is the floor's to move.
 		y0, y1 := max(r.y, l.top), min(r.y+r.h, l.bot)
-		t := tileGeo{r: rect{r.x, y0, r.w, max(0, y1-y0)}, tile: i, lit: f.lit[g.Name], own: i == f.sel, far: far}
+		// Before the cursor, the faced picture is in the floor's green as the others are.
+		t := tileGeo{r: rect{r.x, y0, r.w, max(0, y1-y0)}, tile: i, lit: f.lit[g.Name], own: i == f.sel && f.stage == stWhole, far: far}
 		var sum float64
 		for y := y0; y < y1; y++ {
 			for x := r.x; x < r.x+r.w; x++ {
@@ -237,12 +238,15 @@ func (f *Floor) drawWall(fb *engine.FrameBuffer) {
 		return
 	}
 
-	// The box stays in the middle; the wall slides through it.
+	// The box stays in the middle; the wall slides through it. It is the cursor, so it is drawn
+	// only with the floor whole.
 	box := rect{l.x0 + (f.pos(v)%l.cols)*(l.across()+4) - 1, l.mid - 1, l.across() + 2, l.boxH}
-	f.drawBox(fb, box, plain)
-	f.g.box = box
-	if f.page == pgBoards && l.th < 14 {
-		say(fb, box.x+2, box.y, " "+f.tiles[f.sel].Name+"(6) ", plain) // no room inside
+	if f.stage == stWhole {
+		f.drawBox(fb, box, plain)
+		f.g.box = box
+		if f.page == pgBoards && l.th < 14 {
+			say(fb, box.x+2, box.y, " "+f.tiles[f.sel].Name+"(6) ", plain) // no room inside
+		}
 	}
 	if l.side {
 		return

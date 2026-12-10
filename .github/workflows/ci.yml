@@ -56,6 +56,14 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/usrgames/usr.games/main/site/terminals.html -o "$RUNNER_TEMP/terminals.html"
           TTY1_TERMINALS_PAGE="$RUNNER_TEMP/terminals.html" go test ./internal/cli -run TestItsWordsAreThePagesWords -count=1 -v | tee words.txt
           grep -- '--- PASS: TestItsWordsAreThePagesWords' words.txt
+      # The floor draws the sign and a game's name in the site's letters, copied into
+      # internal/floor/letters.go. Its test compares the copy with the site's file, fetched here,
+      # and has to have run: letters changed on the site fail here at the next run.
+      - name: the floor's letters are the site's
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/usrgames/usr.games/main/internal/brand/letters.go -o "$RUNNER_TEMP/letters.go"
+          TTY1_BRAND_LETTERS="$RUNNER_TEMP/letters.go" go test ./internal/floor -run TestTheLettersAreTheSites -count=1 -v | tee letters.txt
+          grep -- '--- PASS: TestTheLettersAreTheSites' letters.txt
       # The one key tty1 trusts is built in from a copy of the site's published list. A copy
       # that drifted would make tty1 refuse every release, or trust a key the site no longer names.
       - name: the built-in list of signers is the site's

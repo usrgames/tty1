@@ -646,7 +646,8 @@ func TestTheFloorSignsInAsLoginDoes(t *testing.T) {
 
 	wk.press('6')
 	wk.until("the profile", func(s string) bool { return strings.Contains(s, "Sign out") })
-	wk.press(engine.KeyDown)
+	wk.press(engine.KeyDown) // Intro
+	wk.press(engine.KeyDown) // Sign out
 	wk.press(engine.KeyEnter)
 	wk.until("signed out", func(s string) bool { return strings.Contains(s, "Signed out.") })
 	if _, ok := w.session(); ok || len(f.tokens) != 0 {
@@ -736,6 +737,7 @@ func TestAYesWaitingGoesOnlyUnderItsOwnSession(t *testing.T) {
 	wk.press('l')
 	wk.press('l') // rustwake, which is home
 	wk.press(engine.KeyEnter)
+	wk.until("rustwake's card", func(string) bool { return wk.f.Play() != "" })
 	if wk.f.Play() != "rustwake" {
 		t.Fatalf("wanted rustwake started while the yes waits, got %q", wk.f.Play())
 	}
@@ -1052,5 +1054,176 @@ func TestLoginNeverWritesOverASessionKeptMeanwhile(t *testing.T) {
 	defer f.mu.Unlock()
 	if len(f.tokens) != 0 {
 		t.Errorf("wanted the session login made ended, got %v", f.tokens)
+	}
+}
+
+// recorder is a terminal that keeps what is written to it, in order, from the floor and from a
+// game alike.
+type recorder struct {
+	mu  sync.Mutex
+	out bytes.Buffer
+}
+
+func (r *recorder) Write(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.out.Write(p)
+}
+
+func (r *recorder) String() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.out.String()
+}
+
+// tty1 holds the glass across a game's start. Each Run begins inside a synchronized update;
+// the card's last frame begins one, and the still goes on the alternate screen with no cursor
+// and no wrapping inside it, before the game starts; a game that cannot start leaves the
+// alternate screen again.
+func TestTheGlassIsHeldAcrossAGamesStart(t *testing.T) {
+	w := newWorld(t)
+	onTheFloor(t, w)
+	var term recorder
+	w.app.Out = &term
+	fails := errors.New("exec format error")
+	starts := make(chan error, 2)
+	starts <- fails
+	starts <- nil
+	w.app.Child = func(program string, args, env []string, _ <-chan os.Signal) (int, error) {
+		term.Write([]byte("<game>"))
+		return 0, <-starts
+	}
+	in, keys, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer keys.Close()
+	status := make(chan int)
+	go func() {
+		status <- w.app.Floor(context.Background(), engine.Config{Width: 80, Height: 24, Input: in, Output: &term})
+	}()
+	for i := range 2 { // the first cannot start, the second starts
+		keys.WriteString("\r")
+		for deadline := time.Now().Add(5 * time.Second); strings.Count(term.String(), "<game>") <= i; time.Sleep(time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("game %d did not start", i)
+			}
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
+	keys.WriteString("q")
+	if s := <-status; s != 0 {
+		t.Fatalf("wanted status 0 at Q, got %d: %s", s, w.err.String())
+	}
+	out := term.String()
+	if !strings.HasPrefix(out, syncBegin) {
+		t.Errorf("wanted the first Run inside a synchronized update, got %q", out[:min(40, len(out))])
+	}
+	for i, part := range strings.Split(out, "<game>")[:2] {
+		cut := strings.LastIndex(part, syncBegin+holdGlass)
+		if cut < 0 || !strings.HasSuffix(part, syncEnd) {
+			t.Fatalf("game %d: wanted the card's update begun, the glass held and the update ended before it, got %q", i, part[max(0, len(part)-80):])
+		}
+		still := part[cut+len(syncBegin+holdGlass) : len(part)-len(syncEnd)]
+		if strings.Contains(still, "\x1b[?2026") || !strings.Contains(still, "Clear the rogue machines") {
+			t.Errorf("game %d: wanted the card's still alone between the hold and its end, got %q", i, still)
+		}
+	}
+	after := strings.Split(out, "<game>")
+	if !strings.HasPrefix(after[1], letGo+syncBegin) {
+		t.Errorf("a game that cannot start: wanted the alternate screen left, then the floor's Run begun, got %q", after[1][:min(60, len(after[1]))])
+	}
+	if !strings.HasPrefix(after[2], syncBegin) {
+		t.Errorf("after a game: wanted the floor's Run begun at once, got %q", after[2][:min(60, len(after[2]))])
+	}
+}
+
+// tty1 run starts the game with Exec once and writes no escape byte before it; so does tty1 NAME
+// off a terminal or in a window under the floor's least size.
+func TestRunAndAGameByNameOffATerminalStartNoCard(t *testing.T) {
+	for _, c := range []struct {
+		args  []string
+		probe *engine.Terminal
+	}{
+		{[]string{"run", "rustwake"}, &engine.Terminal{IsTerminal: true, Width: 80, Height: 24}},
+		{[]string{"rustwake"}, nil},
+		{[]string{"rustwake"}, &engine.Terminal{IsTerminal: false, Width: 80, Height: 24}},
+		{[]string{"rustwake"}, &engine.Terminal{IsTerminal: true, Width: 59, Height: 24}},
+		{[]string{"rustwake"}, &engine.Terminal{IsTerminal: true, Width: 80, Height: 15}},
+	} {
+		w := newWorld(t)
+		onTheFloor(t, w)
+		var term recorder
+		w.app.Out = &term
+		if c.probe != nil {
+			p := *c.probe
+			w.app.Probe = func() (engine.Terminal, error) { return p, nil }
+		}
+		execs := 0
+		w.app.Exec = func(string, []string, []string) error {
+			execs++
+			term.Write([]byte("<game>"))
+			return nil
+		}
+		w.app.Child = func(string, []string, []string, <-chan os.Signal) (int, error) {
+			t.Errorf("%v: a child started", c.args)
+			return 0, nil
+		}
+		w.app.Run(context.Background(), c.args)
+		if out := term.String(); execs != 1 || strings.ContainsRune(out, '\x1b') {
+			t.Errorf("%v on %+v: wanted one Exec and no escape byte, got %d and %q", c.args, c.probe, execs, out)
+		}
+		data, _ := os.ReadFile(filepath.Join(w.app.Shelf.Dir(), "floor.json"))
+		if strings.Contains(string(data), "intro") {
+			t.Errorf("%v wrote the intro's day: %s", c.args, data)
+		}
+	}
+}
+
+// tty1 NAME on a terminal shows the game's card, starts the game as its child on the card's
+// still, says on the card what tty1 run would print, and ends with the game's status.
+func TestAGameByNameOnATerminalGoesThroughItsCard(t *testing.T) {
+	w, _ := signedInAs(t, "ada")
+	onTheFloor(t, w)
+	w.app.Environ = []string{"TTY1_PLAY=inherited", "HOME=/home/player"}
+	var term recorder
+	w.app.Out = &term
+	in, keys, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer keys.Close()
+	w.app.In = in
+	w.app.Probe = func() (engine.Terminal, error) {
+		return engine.Terminal{IsTerminal: true, Width: 80, Height: 24}, nil
+	}
+	w.app.Exec = func(string, []string, []string) error {
+		t.Error("tty1 NAME on a terminal gave its process away")
+		return nil
+	}
+	var env []string
+	w.app.Child = func(program string, args, e []string, _ <-chan os.Signal) (int, error) {
+		env = e
+		term.Write([]byte("<game>"))
+		return 3, nil
+	}
+	w.err.Reset() // what installing it said
+	status := w.app.Run(context.Background(), []string{"rustwake"})
+	out := term.String()
+	if status != 3 || !strings.Contains(out, "<game>") {
+		t.Fatalf("wanted the game's status 3, got %d: %s", status, w.err.String())
+	}
+	if !strings.HasPrefix(out, syncBegin) || !strings.HasSuffix(strings.Split(out, "<game>")[0], syncEnd) || !strings.Contains(out, syncBegin+holdGlass) {
+		t.Errorf("wanted the card held across the start as on the floor, got %q", out)
+	}
+	if w.err.Len() != 0 {
+		t.Errorf("wanted nothing printed before the game, got %q", w.err.String())
+	}
+	if !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "TTY1_PLAY=") && kv != "TTY1_PLAY=inherited" }) {
+		t.Errorf("wanted the card's token handed to the game, got %q", env)
+	}
+	data, _ := os.ReadFile(filepath.Join(w.app.Shelf.Dir(), "floor.json"))
+	if strings.Contains(string(data), "intro") {
+		t.Errorf("tty1 NAME wrote the intro's day: %s", data)
 	}
 }

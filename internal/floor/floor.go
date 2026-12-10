@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 	"sync"
@@ -121,6 +122,10 @@ type Tty1 interface {
 	// Bring brings a game home, the way tty1 install does, telling progress how much of its
 	// download has come once the download starts.
 	Bring(ctx context.Context, game string, progress func(done, of int64)) error
+	// Token asks for the token a game is handed for playing, as tty1 run does as it starts one,
+	// and keeps it for the game's start; it returns what is to be said before the game, which is
+	// why it plays as a guest, if it does.
+	Token(ctx context.Context, game string) []string
 }
 
 // ErrSeat is a call not sent, since the session the floor read is no longer the one kept: nothing
@@ -147,6 +152,15 @@ type Config struct {
 	// Elsewhere is the relay TTY1_RELAY names, where it is not the arcade's own: the sign-in says
 	// where the email and the code go, as tty1 login does.
 	Elsewhere string
+	// Intro is how the floor opens: Opening's form. The zero Form, Off, is the floor at once.
+	Intro Form
+	// Version is this tty1's, noted with the day the full form played.
+	Version string
+	// Clock is the wall clock the title, the reveal and the card are timed by; nil is time.Now.
+	Clock func() time.Time
+	// Glass is the terminal Run draws on, where a game's card begins the synchronized update that
+	// holds it across the game's start. Nil begins none.
+	Glass io.Writer
 }
 
 // Floor is the floor, an engine.Game that Run drives.
@@ -185,6 +199,19 @@ type Floor struct {
 	done, of atomic.Int64
 
 	play string // the game Enter chose to start
+
+	// How the floor opens, and the game card before a game.
+	form     Form
+	version  string
+	clock    func() time.Time
+	glass    io.Writer
+	phase    int                    // the title, the reveal, a card, or the floor itself
+	phaseAt  time.Time              // when the phase began, on the wall clock; zero before the title's first frame
+	starting *Card                  // the card of the game starting
+	still    []byte                 // the end state of the last card, which holds the screen until its game draws
+	layers   [4]*engine.FrameBuffer // the frames Develop draws its layers into
+	stage    int                    // the stage the frame being drawn is at
+	setting  string                 // the intro's, as You shows it
 
 	pages
 
@@ -231,16 +258,33 @@ type tileGeo struct {
 	far      float64 // rows from the one faced, up to 1
 }
 
+// The phases of the floor's Run. The zero phase is the floor itself.
+const (
+	phFloor = iota
+	phTitle
+	phReveal
+	phCard
+)
+
 // New returns the floor with what is home, and starts asking for the rest.
 func New(t Tty1, c Config) *Floor {
 	f := &Floor{tty1: t, dir: c.Dir, now: c.Now, colours: c.Colours, elsewhere: c.Elsewhere, moveAt: -99, slideAt: -99}
+	f.form, f.version, f.clock, f.glass, f.stage = c.Intro, c.Version, c.Clock, c.Glass, stWhole
+	if f.clock == nil {
+		f.clock = time.Now
+	}
+	if f.form != Off {
+		f.phase = phTitle
+	}
 	f.pages = newPages()
 	f.ctx, f.end = context.WithCancel(context.Background())
 	f.answers = make(chan func(), 64)
 	f.calls = make(chan struct{}, atOnce)
 	f.dead = -1
 	f.lighten()
-	f.setRows(t.Home(), load(c.Dir))
+	s := load(c.Dir)
+	f.setting = s.Intro
+	f.setRows(t.Home(), s)
 	f.sit()
 	f.said = f.refused
 	f.call(func(ctx context.Context) func() {
@@ -596,8 +640,24 @@ func (f *Floor) forget() {
 	}
 }
 
-// Resize is the window's size, before the first frame and whenever it changes.
-func (f *Floor) Resize(w, h int) { f.w, f.h = w, h }
+// Resize is the window's size, before the first frame and whenever it changes. On the title, once
+// it has shown, a resize finishes the rise; the reveal gives way to the floor; and under the
+// floor's least size the title gives way to the floor's own line and does not come back.
+func (f *Floor) Resize(w, h int) {
+	f.w, f.h = w, h
+	switch {
+	case f.phase == phTitle && f.tooSmall(), f.phase == phReveal:
+		f.phase = phFloor
+	case f.phase == phTitle && !f.phaseAt.IsZero():
+		f.phaseAt = f.clock().Add(-seconds(tDone))
+	}
+	if f.starting != nil {
+		f.starting.Resize(w, h)
+	}
+}
+
+// seconds is s seconds as a duration.
+func seconds(s float64) time.Duration { return time.Duration(s * float64(time.Second)) }
 
 // tooSmall says whether the window is under the floor's least.
 func (f *Floor) tooSmall() bool { return f.w < 60 || f.h < 16 }
@@ -614,7 +674,15 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 		}
 	}
 	if f.play != "" {
-		return engine.ErrQuit // brought home: it starts
+		return engine.ErrQuit // its card let it start, and it is not back yet
+	}
+	now := f.clock()
+	if f.phase == phTitle && f.phaseAt.IsZero() {
+		// The title's clock starts at its first frame; a form with no rise starts at rest.
+		f.phaseAt = now
+		if f.form != Full {
+			f.phaseAt = now.Add(-seconds(tDone))
+		}
 	}
 	if day(f.now()) != f.litDay {
 		// The arcade's day turned over: nothing is lit, and today's boards and stamps are another
@@ -635,6 +703,19 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 	}
 	f.see()
 	f.need()
+	switch f.phase {
+	case phTitle:
+		if !f.tooSmall() {
+			return f.keyTitle(in, now)
+		}
+		f.phase = phFloor
+	case phReveal:
+		if f.revealed(in, now) {
+			return nil
+		}
+	case phCard:
+		return f.keyStarting(in)
+	}
 	if f.field != nil && !f.tooSmall() {
 		f.updateField(in)
 		return nil // a field has every key but Esc
@@ -718,14 +799,27 @@ func (f *Floor) enterPlay() {
 	}
 }
 
-// enter starts the game faced, or if it is not home and current, brings it home first.
-func (f *Floor) enter() bool {
+// enter opens the card of the game faced, and if the game is not home and current, brings it
+// home meanwhile.
+func (f *Floor) enter() {
 	t := f.tiles[f.sel]
-	if t.Ready {
-		f.play = t.Name
-		return true
-	}
 	name := t.Name
+	f.starting = newCard(f.ctx, CardConfig{
+		Game: name, Blurb: t.Blurb, Form: f.form, Colours: f.colours, Clock: f.clock, Glass: f.glass,
+		Token: func(ctx context.Context) []string { return f.tty1.Token(ctx, name) },
+	})
+	f.starting.Resize(f.w, f.h)
+	f.phase = phCard
+	k := f.starting
+	f.wg.Add(1)
+	go func() {
+		defer f.wg.Done()
+		<-k.done
+	}()
+	if t.Ready {
+		return
+	}
+	k.home, k.progress = false, f.homeward
 	ctx, stop := context.WithCancel(f.ctx)
 	f.bringing, f.stop = name, stop
 	f.done.Store(0)
@@ -742,10 +836,10 @@ func (f *Floor) enter() bool {
 		case <-f.ctx.Done():
 		}
 	}()
-	return false
 }
 
-// brought is a game's bringing home over: started if it came home, said if it could not.
+// brought is a game's bringing home over: its card lets it start once it came home, and gives
+// way to the floor saying why if it could not.
 func (f *Floor) brought(name string, ctx context.Context, err error) {
 	f.bringing = ""
 	switch {
@@ -753,15 +847,28 @@ func (f *Floor) brought(name string, ctx context.Context, err error) {
 		// Stopped: what was half downloaded is gone with the install that stopped.
 	case err != nil:
 		f.said = err.Error()
+		f.closeStarting()
 	default:
 		for i := range f.tiles {
 			if f.tiles[i].Name == name {
 				f.tiles[i].Ready = true
 			}
 		}
-		f.play = name
+		if f.starting != nil && f.starting.c.Game == name {
+			f.starting.home = true
+		}
 	}
 	f.stop()
+}
+
+// homeward is the floor's line while a game comes home, and how much of it has come: none while
+// its signature is checked.
+func (f *Floor) homeward() (string, float64) {
+	line, _ := f.note()
+	if of := f.of.Load(); of > 0 {
+		return line, min(1, float64(f.done.Load())/float64(of))
+	}
+	return line, 0
 }
 
 // walk moves the cursor over the page's tiles in reading order; Up and Down keep the column.
@@ -804,8 +911,34 @@ func (f *Floor) moveTo(p int) {
 	f.sel, f.moveAt = v[p], f.t
 }
 
-// Draw draws the floor, or under its least size the line that asks for a larger window.
+// Draw draws the phase the floor is in: the title, the floor coming up, a game's card, or the
+// floor itself.
 func (f *Floor) Draw(fb *engine.FrameBuffer) {
+	switch f.phase {
+	case phTitle:
+		// The floor is laid out unseen behind the title, so that it asks for what it will show
+		// while the title waits, and Develop finds it there.
+		f.drawFloor(f.layer(3), stPicture)
+		fb.FillRect(0, 0, fb.Width(), fb.Height(), cell(glass))
+		f.drawTitle(fb, f.elapsed())
+	case phReveal:
+		f.drawReveal(fb, f.elapsed())
+	case phCard:
+		f.starting.draw(fb, f.starting.elapsed(), false)
+	default:
+		f.drawFloor(fb, stWhole)
+	}
+	f.voice(fb)
+}
+
+// elapsed is the seconds since the phase began, on the wall clock.
+func (f *Floor) elapsed() float64 { return f.clock().Sub(f.phaseAt).Seconds() }
+
+// drawFloor draws the floor's own frame at a stage, or under its least size the line that asks
+// for a larger window. The draw is the same for the same state, however often it is called.
+func (f *Floor) drawFloor(fb *engine.FrameBuffer, stage int) {
+	f.stage = stage
+	defer func() { f.stage = stWhole }()
 	fb.FillRect(0, 0, fb.Width(), fb.Height(), cell(glass))
 	f.g, f.opened = geo{}, true
 	if f.tooSmall() {
@@ -814,13 +947,12 @@ func (f *Floor) Draw(fb *engine.FrameBuffer) {
 		for i, l := range lines {
 			sayCentred(fb, (f.h-len(lines))/2+i, l, plain)
 		}
-		f.voice(fb)
 		return
 	}
 	switch {
 	case f.page == pgGames || f.page == pgBoards && f.wallShown(pgBoards) && len(f.view()) > 0:
 		f.drawWall(fb)
-		if f.colours != None {
+		if f.colours != None && stage == stWhole {
 			f.animate(fb) // no motion without colour: a mix has no voice there
 		}
 	default:
@@ -831,7 +963,9 @@ func (f *Floor) Draw(fb *engine.FrameBuffer) {
 	if f.help {
 		f.drawHelp(fb)
 	}
-	f.voice(fb)
+	if stage == stDim {
+		dimAll(fb)
+	}
 }
 
 // note is the line over the foot: a game coming home, what went wrong, a new game, or the
@@ -961,6 +1095,9 @@ func drawKeys(fb *engine.FrameBuffer, x, y int, pairs [][2]string) {
 
 // drawChip is the key, reversed, with its word after it.
 func (f *Floor) drawChip(fb *engine.FrameBuffer, x, y int) {
+	if f.stage < stWhole {
+		return // the key goes with the cursor
+	}
 	c := engine.Cell{Foreground: glass, Background: plain}
 	if f.colours == None {
 		c.Attrs = engine.Bold

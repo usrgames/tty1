@@ -30,8 +30,8 @@ type playing struct {
 	child  int        // putt's process
 }
 
-// play opens the floor on a terminal and starts putt there, which takes the terminal over as a
-// game does: raw, its own screen, the cursor hidden.
+// play opens the floor on a terminal, past its title, and starts putt there, which takes the
+// terminal over as a game does: raw, its own screen, the cursor hidden.
 func play(t *testing.T) *playing {
 	t.Helper()
 	master, slave := openPty(t)
@@ -68,6 +68,9 @@ func play(t *testing.T) *playing {
 		}
 	})
 
+	// The floor opens on its title; the terminal does not answer the Probe, so in the still form.
+	waitFor(t, "the title", func() bool { return strings.Contains(p.shown(), "Press") })
+	master.WriteString("\r")
 	waitFor(t, "the floor", func() bool { return strings.Contains(p.shown(), "putt(6)") })
 	master.WriteString("\r")
 	waitFor(t, "the game", func() bool {

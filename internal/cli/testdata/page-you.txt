@@ -3,7 +3,6 @@ ada at 80x24
  #!/usr/games      Games  Today  Boards  Card  Prizes  [You]    wed 9 dec   ada
 
 
-
  ┌────────────────────────────────────────────────────────────────────────────┐
  │ ada ♠                                                         Tickets: 120 │
  │                                                           Since 2026-11-29 │
@@ -13,8 +12,9 @@ ada at 80x24
 
    Plan       Sinks the eight from anywhere
 
-   Sign out
+   Intro      [full]  still  short  off
 
+   Sign out
 
 
 
@@ -37,7 +37,6 @@ ada at 120x40
 
 
 
-
                      ┌────────────────────────────────────────────────────────────────────────────┐
                      │ ada ♠                                                         Tickets: 120 │
                      │                                                           Since 2026-11-29 │
@@ -47,8 +46,9 @@ ada at 120x40
 
                        Plan       Sinks the eight from anywhere
 
-                       Sign out
+                       Intro      [full]  still  short  off
 
+                       Sign out
 
 
 
@@ -69,15 +69,15 @@ ada at 120x40
 ada at 60x16
  #!/usr/games   Games  Today  Boards  Card  Prizes  [You]
 
- │                                       Since 2026-11-29 │
  │ Plays breakshot (14 matches, 9 won)                    │
  │ Plan: Sinks the eight from anywhere                    │
  └────────────────────────────────────────────────────────┘
 
    Plan       Sinks the eight from anywhere
 
-   Sign out
+   Intro      [full]  still  short  off
 
+   Sign out
 
    One line other players see. Enter changes it.
 
@@ -91,13 +91,13 @@ a guest at 80x24
 
 
 
-
  ┌────────────────────────────────────────────────────────────────────────────┐
  │ Sign in to the arcade, with a code mailed to you.                          │
  │                                                                            │
  │ Email:                                                                     │
  └────────────────────────────────────────────────────────────────────────────┘
 
+   Intro      [full]  still  short  off
 
 
 
@@ -107,13 +107,12 @@ a guest at 80x24
 
 
 
- Enter sign in   Tab pages   ? keys   Q quit
+ Enter sign in   ↑↓ walk   Tab pages   ? keys   Q quit
 
 
 a guest at 120x40
 
  #!/usr/games                          Games  Today  Boards  Card  Prizes  [You]                  wed 9 dec   S sign in
-
 
 
 
@@ -132,6 +131,7 @@ a guest at 120x40
                      │ Email:                                                                     │
                      └────────────────────────────────────────────────────────────────────────────┘
 
+                       Intro      [full]  still  short  off
 
 
 
@@ -149,12 +149,11 @@ a guest at 120x40
 
 
 
- Enter sign in   Tab pages   ? keys   Q quit
+ Enter sign in   ↑↓ walk   Tab pages   ? keys   Q quit
 
 
 a guest at 60x16
  #!/usr/games   Games  Today  Boards  Card  Prizes  [You]
-
 
  ┌────────────────────────────────────────────────────────┐
  │ Sign in to the arcade, with a code mailed to you.      │
@@ -162,11 +161,12 @@ a guest at 60x16
  │ Email:                                                 │
  └────────────────────────────────────────────────────────┘
 
+   Intro      [full]  still  short  off
 
 
 
 
 
 
- Enter sign in   Tab pages   ? keys   Q quit
+ Enter sign in   ↑↓ walk   Tab pages   ? keys   Q quit
 

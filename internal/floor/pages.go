@@ -62,6 +62,7 @@ var (
 	kWalk   = [2]string{"↑↓", "walk"}
 	kSignIn = [2]string{"Enter", "sign in"}
 	kAll    = [2]string{"←↑↓→", "walk"}
+	kChange = [2]string{"←→", "change"}
 	kZoom   = [2]string{"+-", "zoom"}
 	kBack   = [][2]string{{"Enter", "send"}, {"Esc", "back"}}
 )
@@ -421,6 +422,9 @@ func blit(fb, sh *engine.FrameBuffer, at, lo, hi, off int) {
 
 // chipAt is the key, reversed, and its word after it.
 func (f *Floor) chipAt(fb *engine.FrameBuffer, x, y int, word string) int {
+	if f.stage < stWhole {
+		return x + len(chipWord) + 1 + engine.TextWidth(word) // the key goes with the cursor
+	}
 	c := engine.Cell{Foreground: glass, Background: plain}
 	if f.colours == None {
 		c.Attrs = engine.Bold
@@ -815,7 +819,7 @@ func (f *Floor) drawCardPage(fb *engine.FrameBuffer) {
 	f.show(fb, sh, l.top, l.bot, focus, 0)
 	pairs := [][2]string{kWalk}
 	if f.cardSel == n {
-		pairs = append(pairs, [2]string{"←→", "change"})
+		pairs = append(pairs, kChange)
 	}
 	drawKeys(fb, 1, l.foot, append(pairs, kTab, kHelp, kQuit))
 }
@@ -1214,18 +1218,37 @@ func (f *Floor) redeem(p prize) {
 	})
 }
 
-// youRows are the rows under the player's card: none for a guest, whose card is the sign-in.
+// youRows are the rows of You: for a guest the card itself first, which is the sign-in, then
+// the rows under the card. The intro's is everyone's, since it lives on this machine.
 func (f *Floor) youRows() []string {
 	switch {
 	case !f.signedIn:
-		return nil
+		return []string{"signin", "intro"}
 	case f.offline(f.profile.failed, f.profile.ok):
-		return []string{"signout"}
+		return []string{"intro", "signout"}
 	}
-	return []string{"plan", "signout"}
+	return []string{"plan", "intro", "signout"}
 }
 
-var rowLabels = map[string]string{"plan": "Plan", "signout": "Sign out"}
+var rowLabels = map[string]string{"plan": "Plan", "intro": "Intro", "signout": "Sign out"}
+
+// introSaid is what each of the intro's settings does, as the strip says it under its row; full's
+// is in two literals, the two lines the row was written in, each inside 78 columns.
+var introSaid = map[string]string{
+	"full":  "The sign rises and the floor comes up out of the dark, once a" + " day. After that, the short one.",
+	"still": "The title holds still and the floor comes in whole steps.",
+	"short": "The title is there at once, and the floor soon after.",
+	"off":   "No title. The floor is there at once.",
+}
+
+// introSet is the intro's setting kept in floor.json as the floor opened, or as You set it since:
+// full where none is.
+func (f *Floor) introSet() string {
+	if introSaid[f.setting] != "" {
+		return f.setting
+	}
+	return "full"
+}
 
 // profileLines are the player's card as tty1 profile prints it, a pair to a row: left and right,
 // the plan broken into lines of w columns.
@@ -1274,9 +1297,10 @@ func (f *Floor) drawYou(fb *engine.FrameBuffer) {
 		lines = f.profileLines(m - 4)
 	}
 	cardH := len(lines) + 2
-	sh := f.sheet(cardH + 1 + 2*len(rows))
+	under := slices.DeleteFunc(slices.Clone(rows), func(r string) bool { return r == "signin" })
+	sh := f.sheet(cardH + 1 + 2*len(under))
 	border := plain
-	if f.signedIn && !f.profile.ok {
+	if f.signedIn && !f.profile.ok || !f.signedIn && rows[f.youSel] != "signin" {
 		border = dim
 	}
 	f.drawBox(sh, rect{x0, 0, m, cardH}, border)
@@ -1298,10 +1322,10 @@ func (f *Floor) drawYou(fb *engine.FrameBuffer) {
 		}
 	}
 	focus := 0
-	for i, r := range rows {
+	for i, r := range under {
 		y := cardH + 1 + 2*i
 		label := rowLabels[r]
-		if i == f.youSel {
+		if r == rows[f.youSel] {
 			plateAt(sh, x0+1, y, len(label)+2, label, plain)
 			focus = y
 		} else {
@@ -1319,6 +1343,9 @@ func (f *Floor) drawYou(fb *engine.FrameBuffer) {
 				say(sh, x0+13, y, plan, f.tone(plain, at))
 			}
 		}
+		if r == "intro" {
+			choices(sh, x0+13, y, introWords, slices.Index(introWords, f.introSet()))
+		}
 	}
 	if f.field != nil && f.fieldFor != "plan" {
 		focus = 0
@@ -1331,15 +1358,21 @@ func (f *Floor) drawYou(fb *engine.FrameBuffer) {
 				say(fb, x0+2, l.strip+i, line, plain)
 			}
 		}
-	case len(rows) > 0 && rows[f.youSel] == "plan" && f.field == nil:
+	case rows[f.youSel] == "plan" && f.field == nil:
 		say(fb, x0+2, l.strip, planLine, dim)
+	case rows[f.youSel] == "intro":
+		for i, line := range wrap(introSaid[f.introSet()], m-4) {
+			if i < 3 {
+				say(fb, x0+2, l.strip+i, line, dim)
+			}
+		}
 	}
 	pairs := [][2]string{kWalk, kTab, kHelp, kQuit}
 	switch {
-	case !f.signedIn && f.refused != "":
-		pairs = pairs[1:]
-	case !f.signedIn:
-		pairs[0] = kSignIn
+	case rows[f.youSel] == "intro":
+		pairs = [][2]string{kWalk, kChange, kTab, kHelp, kQuit}
+	case !f.signedIn && f.refused == "":
+		pairs = [][2]string{kSignIn, kWalk, kTab, kHelp, kQuit}
 	}
 	if f.field != nil {
 		pairs = kBack
@@ -1414,8 +1447,20 @@ func (f *Floor) keyYou(k engine.Key, press bool) {
 		if f.youSel < len(rows)-1 {
 			f.youSel, f.strip = f.youSel+1, ""
 		}
+	case engine.KeyLeft, 'h', engine.KeyRight, 'l':
+		if rows[f.youSel] != "intro" || !press {
+			return
+		}
+		d := 1
+		if k == engine.KeyLeft || k == 'h' {
+			d = -1
+		}
+		if i := slices.Index(introWords, f.introSet()) + d; i >= 0 && i < len(introWords) {
+			f.setting = introWords[i]
+			choose(f.dir, f.setting)
+		}
 	case engine.KeyEnter:
-		if !press || f.busy {
+		if !press || f.busy || rows[f.youSel] == "intro" {
 			return
 		}
 		if !f.signedIn {

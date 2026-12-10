@@ -784,7 +784,10 @@ func (a *App) play(ctx context.Context, name string, args []string) int {
 	if err != nil {
 		return a.status(err)
 	}
-	return a.status(a.start(ctx, name, program, args))
+	if t, slow, ok := a.carded(); ok {
+		return a.onCard(ctx, t, slow, name, program, args)
+	}
+	return a.status(a.start(ctx, name, program, args, nil))
 }
 
 // run starts a game named after tty1 run: what plays before a game by its name alone does not.
@@ -793,7 +796,7 @@ func (a *App) run(ctx context.Context, name string, args []string) int {
 	if err != nil {
 		return a.status(err)
 	}
-	return a.status(a.start(ctx, name, program, args))
+	return a.status(a.start(ctx, name, program, args, nil))
 }
 
 // notAGame is why a name starts nothing when no game has it.
@@ -829,8 +832,10 @@ func (a *App) ready(ctx context.Context, name string) (string, error) {
 	return program, nil
 }
 
-// start starts an installed game in tty1's place: its program, opened at the game.
-func (a *App) start(ctx context.Context, name, program string, args []string) error {
+// start starts an installed game in tty1's place: its program, opened at the game. A game whose
+// card asked for its token already is handed that one; otherwise it is asked for here, and what
+// is to be said of it is printed first.
+func (a *App) start(ctx context.Context, name, program string, args []string, g *grant) error {
 	if program != name {
 		// A game of a program's starts the program at that game. Its name goes last, since a
 		// program reads its flags before it.
@@ -845,10 +850,17 @@ func (a *App) start(ctx context.Context, name, program string, args []string) er
 			env = append(env, kv)
 		}
 	}
-	if play, relay, uses := a.playing(ctx, name); play != "" {
-		env = append(env, "TTY1_PLAY="+play, "TTY1_RELAY="+relay)
-		if uses != "" {
-			env = append(env, "TTY1_USES="+uses)
+	if g == nil {
+		got := a.playing(ctx, name)
+		for _, notice := range got.said {
+			fmt.Fprintln(a.Err, notice)
+		}
+		g = &got
+	}
+	if g.token != "" {
+		env = append(env, "TTY1_PLAY="+g.token, "TTY1_RELAY="+g.relay)
+		if g.uses != "" {
+			env = append(env, "TTY1_USES="+g.uses)
 		}
 	}
 	// Lit on the floor for the rest of the arcade's day. A note that cannot be written only

@@ -100,8 +100,7 @@ var unmeasured = []struct{ file, call, why string }{
 	{"cli.go", "fmt.Fprintln(w, ", "ls's table: its rows carry the site's blurbs, which run past a line"},
 	{"cli.go", "fmt.Fprintln(a.Out, strings.TrimRight(line", "ls's table, as it is printed"},
 	{"doctor.go", `fmt.Fprintf(w, "%s\t%s\t%s\n", title`, "doctor's rows, held to the words of the site's /terminals"},
-	{"account.go", `fmt.Fprintf(a.Err, "Your session ended, so %s plays as a guest.`, "the guest notice before a game, outside this change"},
-	{"account.go", `fmt.Fprintf(a.Err, "The arcade could not give %s a token for playing`, "the guest notice before a game, outside this change"},
+	{"cli.go", "fmt.Fprintln(a.Err, notice)", "the guest notice before a game, wider than a line as it always was; on a card it is wrapped to the card"},
 }
 
 // TestEveryLineFits holds every line tty1 prints to 78 columns: the help, and each line the code

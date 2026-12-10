@@ -26,6 +26,20 @@ import (
 // a signal ended, which had no chance to.
 const leave = "\x1b[0m\x1b[<u\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?2004l\x1b[?25h\x1b[?7h\x1b[?1049l"
 
+// tty1 holds the glass across a game's start. A synchronized update begins before each Run and
+// around the gap between a card and its game; the card's still is put back on the alternate
+// screen, with no cursor and no wrapping, until the game draws.
+const (
+	syncBegin = "\x1b[?2026h"
+	syncEnd   = "\x1b[?2026l"
+	holdGlass = "\x1b[?1049h\x1b[?25l\x1b[?7l"
+	letGo     = "\x1b[?7h\x1b[?25h\x1b[?1049l"
+)
+
+// slowAnswer is how long the terminal may take to answer the Probe before the floor opens in the
+// still form: the link to it is slow, and a reveal of scattered cells would come in late.
+const slowAnswer = 150 * time.Millisecond
+
 // Floor opens the floor, tty1 alone in a terminal: Enter there starts a game as a child of tty1,
 // and when the game ends the floor opens again on it, until the player quits. screen is how Run
 // reaches the terminal, left empty for this process's own.
@@ -35,6 +49,10 @@ func (a *App) Floor(ctx context.Context, screen engine.Config) int {
 	if colours == floor.Palette256 {
 		screen.Colors = engine.Colors256
 	}
+	out := screen.Output
+	if out == nil {
+		out = a.Out
+	}
 	// The terminal as it was before anything of the floor's, put back after every game: a game
 	// that dies leaves it raw, and Run would take raw for how the player had it.
 	fd := -1
@@ -43,10 +61,15 @@ func (a *App) Floor(ctx context.Context, screen engine.Config) int {
 	}
 	saved, terr := term.GetState(fd)
 
-	f := floor.New(&asked{a: a}, a.floorConfig(colours))
+	s := &asked{a: a}
+	c := a.floorConfig(colours)
+	c.Intro, c.Version, c.Glass = a.opening(colours, out), a.Version, out
+	f := floor.New(s, c)
 	defer f.Close()
 	for {
+		io.WriteString(out, syncBegin) // Run's first frame ends it
 		if err := engine.Run(ctx, f, screen); err != nil {
+			io.WriteString(out, syncEnd)
 			fmt.Fprintln(a.Err, printed(err))
 			return 1
 		}
@@ -54,25 +77,136 @@ func (a *App) Floor(ctx context.Context, screen engine.Config) int {
 		if game == "" {
 			return 0
 		}
-		end, err := a.child(ctx, game)
+		a.hold(out, fd, f.Still())
+		end, status, err := a.child(ctx, game, s.granted(game))
+		if err != nil {
+			io.WriteString(out, letGo)
+		}
 		if terr == nil {
 			_ = term.Restore(fd, saved) // the floor's Run starts from it, whether or not it took
 		}
 		if end != 0 {
 			return 128 + int(end) // as the signal would have ended tty1
 		}
+		if status > 0 {
+			err = fmt.Errorf("%s ended with an error: exit status %d.", game, status)
+		}
 		f.Back(game, err)
 	}
 }
 
-// child starts a game from the floor and waits for it to end. A SIGTERM or SIGHUP tty1 is sent
-// meanwhile is passed on to the game and returned once it has ended, and the floor does not open
-// again. Its error says why the game could not start, or that it ended with an error.
-func (a *App) child(ctx context.Context, game string) (syscall.Signal, error) {
+// opening is how the floor opens: off away from a terminal, and otherwise by TTY1_INTRO, what
+// floor.json keeps, the day, this version, NO_COLOR and how long the terminal takes to answer.
+func (a *App) opening(colours floor.Colours, out io.Writer) floor.Form {
+	if !isTerminal(a.In) || !isTerminal(out) {
+		return floor.Off
+	}
+	_, slow, _ := a.probe() // only its time is read here: Run asks the terminal its own questions
+	return floor.Opening(a.Shelf.Dir(), a.env("TTY1_INTRO"), a.Now(), a.Version, colours == floor.None, slow)
+}
+
+// probe asks the terminal what it can do, once, and says whether its answer was slow and
+// whether there was one.
+func (a *App) probe() (t engine.Terminal, slow, ok bool) {
+	if a.Probe == nil {
+		return engine.Terminal{}, false, false
+	}
+	asked := time.Now()
+	t, err := a.Probe()
+	return t, time.Since(asked) > slowAnswer, err == nil
+}
+
+// isTerminal says whether r is a terminal.
+func isTerminal(r any) bool {
+	f, ok := r.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
+// hold puts a card's still back on the screen inside the synchronized update its last frame
+// began, raw so that nothing typed shows, and lets the terminal show it. The terminal is given
+// back as it was once the game has ended.
+func (a *App) hold(out io.Writer, fd int, still []byte) {
+	_, _ = term.MakeRaw(fd) // no terminal, nothing to hold raw
+	io.WriteString(out, holdGlass+string(still)+syncEnd)
+}
+
+// onCard starts a game named alone on a terminal as the floor does: its card holds the screen
+// until the game can start, then the game runs as tty1's child on the card's still, and tty1
+// ends with the game's exit status. Esc on the card goes back to the shell.
+func (a *App) onCard(ctx context.Context, t engine.Terminal, slow bool, name, program string, args []string) int {
+	colours := floor.ColoursOf(a.env("NO_COLOR"), a.env("COLORTERM"))
+	screen := engine.Config{FPS: 60, Colors: engine.ColorsTrue, Input: a.In, Output: a.Out}
+	if colours == floor.Palette256 {
+		screen.Colors = engine.Colors256
+	}
+	if !isTerminal(a.In) || !isTerminal(a.Out) {
+		screen.Width, screen.Height = t.Width, t.Height // what the Probe said: there is no terminal to ask
+	}
+	fd := -1
+	if in, ok := a.In.(*os.File); ok {
+		fd = int(in.Fd())
+	}
+	saved, terr := term.GetState(fd)
+	// No title and no reveal: the form says only whether the name warms in. Nothing is written.
+	form := floor.Opening(a.Shelf.Dir(), a.env("TTY1_INTRO"), a.Now(), a.Version, colours == floor.None, slow)
+	var g grant
+	card := floor.NewCard(floor.CardConfig{
+		Game: name, Form: form, Colours: colours, Glass: a.Out,
+		Token: func(ctx context.Context) []string {
+			g = a.playing(ctx, name)
+			return g.said
+		},
+	})
+	io.WriteString(a.Out, syncBegin)
+	err := engine.Run(ctx, card, screen)
+	card.Close() // the token's call is over, and g is the card's
+	if err != nil {
+		io.WriteString(a.Out, syncEnd)
+		return a.status(err)
+	}
+	if card.Stopped() {
+		return 0
+	}
+	a.hold(a.Out, fd, card.Still())
+	end, status, err := a.childOf(ctx, name, program, args, &g)
+	if err != nil {
+		io.WriteString(a.Out, letGo)
+	}
+	if terr == nil {
+		_ = term.Restore(fd, saved)
+	}
+	switch {
+	case end != 0:
+		return 128 + int(end)
+	case err != nil:
+		return a.status(err)
+	case status < 0:
+		return 1 // ended by a signal of its own, whose number Child does not say
+	}
+	return status
+}
+
+// carded says whether a game named alone is started from its card: on a terminal of the floor's
+// least size, 60 by 16, at least. It returns what the Probe found, and whether it was slow.
+func (a *App) carded() (engine.Terminal, bool, bool) {
+	t, slow, ok := a.probe()
+	return t, slow, ok && t.IsTerminal && t.Width >= 60 && t.Height >= 16
+}
+
+// child starts a game from the floor and waits for it to end, with the token its card got.
+func (a *App) child(ctx context.Context, game string, g *grant) (syscall.Signal, int, error) {
 	program, ok := a.home(game)
 	if !ok {
-		return 0, fmt.Errorf("%s is not home.", game)
+		return 0, 0, fmt.Errorf("%s is not home.", game)
 	}
+	return a.childOf(ctx, game, program, nil, g)
+}
+
+// childOf starts a game as a child of tty1 and waits for it to end. A SIGTERM or SIGHUP tty1 is
+// sent meanwhile is passed on to the game and returned once it has ended. It returns the game's
+// exit status, below 0 for a game a signal ended, after which tty1 turns off what it left on; its
+// error says why the game could not start.
+func (a *App) childOf(ctx context.Context, game, program string, args []string, g *grant) (syscall.Signal, int, error) {
 	// The game has the terminal: a key that stops a program stops the game, and tty1 waits for it.
 	sig := make(chan os.Signal, 4)
 	signal.Notify(sig, os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
@@ -98,18 +232,15 @@ func (a *App) child(ctx context.Context, game string) (syscall.Signal, error) {
 		status, err = a.Child(path, args, append(env, "TTY1_FLOOR=1"), pass)
 		return err
 	}
-	err := b.start(ctx, game, program, nil)
+	err := b.start(ctx, game, program, args, g)
 	// Once Stop returns, every signal caught before it is in sig, and none comes after.
 	signal.Stop(sig)
 	close(sig)
 	<-watched
-	switch {
-	case status < 0:
-		io.WriteString(a.Out, leave) // a signal ended it before it could
-	case status > 0:
-		err = fmt.Errorf("%s ended with an error: exit status %d.", game, status)
+	if status < 0 {
+		io.WriteString(a.Out, leave+syncEnd) // a signal ended it before it could, maybe inside a frame
 	}
-	return told, err
+	return told, status, err
 }
 
 // env returns the value of a variable of tty1's environment.
@@ -141,6 +272,10 @@ type asked struct {
 	games   []fetch.Game   // the list, as Listed last read it
 	all     []fetch.Row
 	ticket  string // what a right code gave an email with no account, to pick a handle with
+
+	asks    int    // counts the tokens asked for, so that only the newest is kept
+	grant   *grant // the token for playing a card got, kept for its game's start
+	grantOf string
 }
 
 // Home returns the games installed, each row of a program that has rows.
@@ -202,6 +337,34 @@ func (a *App) current(program, listed string) bool {
 	have, _ := a.Shelf.Version(program)
 	v, err := version.Parse(have)
 	return err == nil && v.Compare(least) >= 0
+}
+
+// Token asks for the token a game is handed, as tty1 run does as it starts it, and keeps it for
+// the game's start; it returns what tty1 run would print of it before the game.
+func (s *asked) Token(ctx context.Context, game string) []string {
+	s.mu.Lock()
+	s.asks++
+	n := s.asks
+	s.mu.Unlock()
+	g := s.a.playing(ctx, game)
+	s.mu.Lock()
+	if n == s.asks { // a card closed since, and another opened, asked again
+		s.grant, s.grantOf = &g, game
+	}
+	s.mu.Unlock()
+	return g.said
+}
+
+// granted returns the token a card got for a game, once: nil if none was kept for it.
+func (s *asked) granted(game string) *grant {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.grant
+	if s.grantOf != game {
+		g = nil
+	}
+	s.grant, s.grantOf = nil, ""
+	return g
 }
 
 // Picture returns a game's still from the site.

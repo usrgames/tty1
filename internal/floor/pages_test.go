@@ -454,7 +454,7 @@ func TestTheCardWarmsAPunchAndSaysWhenOff(t *testing.T) {
 // The floor's own words fit 78 columns, as tty1's do, and every foot fits 80.
 func TestTheFloorsWordsFit78Columns(t *testing.T) {
 	fset := token.NewFileSet()
-	for _, file := range []string{"floor.go", "pages.go", "wall.go"} {
+	for _, file := range []string{"floor.go", "pages.go", "wall.go", "title.go", "card.go"} {
 		f, err := parser.ParseFile(fset, file, nil, 0)
 		if err != nil {
 			t.Fatal(err)
@@ -549,7 +549,8 @@ func TestAnAnswerForAnotherPlayerIsDropped(t *testing.T) {
 	tr.listed(3)
 	tr.until("ada's profile asked", func(string) bool { return h.count("profile") == 1 })
 	tr.press('6')
-	tr.press(engine.KeyDown)
+	tr.press(engine.KeyDown) // Intro
+	tr.press(engine.KeyDown) // Sign out
 	tr.press(engine.KeyEnter)
 	tr.until("signed out", shows("Signed out."))
 	h.mu.Lock()
@@ -642,7 +643,8 @@ func TestAChangeGoesOnlyUnderTheSeatItWasConfirmedUnder(t *testing.T) {
 	tr.press(engine.KeyEnter)
 	tr.typed("yes\n")
 	tr.press('1')
-	if tr.press(engine.KeyEnter); tr.f.Play() == "" {
+	tr.press(engine.KeyEnter)
+	if tr.started(); tr.f.Play() == "" {
 		t.Fatal("wanted a game started while the yes waits")
 	}
 	h.mu.Lock()
@@ -836,6 +838,7 @@ func TestAnotherTerminalsSessionMakesTheFloorAnew(t *testing.T) {
 		},
 		"sign out": func(tr *trip) {
 			tr.to('6', "You", shows("Sign out"))
+			tr.press('j') // past Intro
 			tr.press('j')
 			tr.press(engine.KeyEnter)
 		},

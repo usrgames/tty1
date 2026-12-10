@@ -553,17 +553,24 @@ func (a *App) changed(token string, err error, whether, look string) error {
 	return errors.New(words.Unsure(err, whether) + " " + look)
 }
 
+// grant is what a game is handed to play signed in, and what is to be said before it: why it
+// plays as a guest, when a player who expected otherwise is to be told.
+type grant struct {
+	token, relay, uses string
+	said               []string
+}
+
 // playing asks the arcade for a token for playing, for a game about to run, if a player is signed
-// in, and returns it with the relay it is good at and the prizes the player uses. Not getting one is no failure: the game plays
-// as a guest, and a player who expected otherwise is told why in a line.
-func (a *App) playing(ctx context.Context, game string) (token, relay, uses string) {
+// in, and returns it with the relay it is good at and the prizes the player uses. Not getting one
+// is no failure: the game plays as a guest, and a player who expected otherwise is told why in a
+// line.
+func (a *App) playing(ctx context.Context, game string) grant {
 	s, ok, err := a.signedIn()
 	if err != nil {
-		fmt.Fprintln(a.Err, printed(err))
-		return "", "", ""
+		return grant{said: []string{printed(err)}}
 	}
 	if !ok {
-		return "", "", ""
+		return grant{}
 	}
 	// A game is not kept waiting long for a network that is not there.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -571,14 +578,14 @@ func (a *App) playing(ctx context.Context, game string) (token, relay, uses stri
 	p, err := a.client(s.Relay).Play(ctx, s.Token)
 	switch {
 	case arcade.Kind(err) == "session":
+		var g grant
 		if err := a.forget(s.Token); err != nil {
-			fmt.Fprintln(a.Err, printed(err))
+			g.said = append(g.said, printed(err))
 		}
-		fmt.Fprintf(a.Err, "Your session ended, so %s plays as a guest. tty1 login signs you in again.\n", game)
-		return "", "", ""
+		g.said = append(g.said, fmt.Sprintf("Your session ended, so %s plays as a guest. tty1 login signs you in again.", game))
+		return g
 	case err != nil:
-		fmt.Fprintf(a.Err, "The arcade could not give %s a token for playing, so it plays as a guest: %s.\n", game, Clean(strings.TrimSuffix(err.Error(), ".")))
-		return "", "", ""
+		return grant{said: []string{fmt.Sprintf("The arcade could not give %s a token for playing, so it plays as a guest: %s.", game, Clean(strings.TrimSuffix(err.Error(), ".")))}}
 	}
 	// What the player uses of each kind, as cue=maple,felt=blue: the game draws what it knows
 	// of them, and its own defaults for the rest.
@@ -587,7 +594,7 @@ func (a *App) playing(ctx context.Context, game string) (token, relay, uses stri
 		pairs = append(pairs, kind+"="+name)
 	}
 	slices.Sort(pairs)
-	return p.Token, s.Relay, strings.Join(pairs, ",")
+	return grant{token: p.Token, relay: s.Relay, uses: strings.Join(pairs, ",")}
 }
 
 // prizes prints the prize counter: the player's tickets, then every prize by kind with its price,
