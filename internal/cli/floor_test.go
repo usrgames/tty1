@@ -1235,7 +1235,7 @@ func TestAGameByNameOnATerminalGoesThroughItsCard(t *testing.T) {
 	}
 	// A game that ended badly is let go of: the screen, the cursor and the wrapping given back,
 	// with the cursor kept where the game left it.
-	if !strings.HasPrefix(strings.Split(out, "<game>")[1], saveCursor+letGo+restoreCursor) || !lastAfter(out, "\x1b[?1049l", "\x1b[?1049h") || !lastAfter(out, "\x1b[?25h", "\x1b[?25l") || !lastAfter(out, "\x1b[?7h", "\x1b[?7l") {
+	if !strings.HasPrefix(strings.Split(out, "<game>")[1], letGoAfterWords) || !lastAfter(out, "\x1b[?1049l", "\x1b[?1049h") || !lastAfter(out, "\x1b[?25h", "\x1b[?25l") || !lastAfter(out, "\x1b[?7h", "\x1b[?7l") {
 		t.Errorf("wanted the terminal let go of after a game that ended with status 3, got %q", strings.Split(out, "<game>")[1])
 	}
 	data, _ := os.ReadFile(filepath.Join(w.app.Shelf.Dir(), "floor.json"))
@@ -1279,7 +1279,7 @@ func byName(t *testing.T, child func(string, []string, []string, <-chan os.Signa
 // tty1 NAME ends as its game did, as tty1 run would have: with its status, or as the signal that
 // ended it would have ended tty1, and with a signal passed on to it, as the game then ends. A game
 // that could not start is let go of; one that ended badly too, with the cursor kept where the game
-// left it, over the words it may have said; one that ended well let go itself, and is not let go
+// left it, under the words it may have said; one that ended well let go itself, and is not let go
 // of again, since a let-go can move the cursor.
 func TestAGameByNameEndsAsItsGameDoes(t *testing.T) {
 	for _, c := range []struct {
@@ -1291,10 +1291,11 @@ func TestAGameByNameEndsAsItsGameDoes(t *testing.T) {
 		after  string // what tty1 writes once the game has ended
 	}{
 		{"well", 0, nil, false, 0, ""},
-		{"badly", 1, nil, false, 1, saveCursor + letGo + restoreCursor},
+		// Inside one update: the alternate screen entered, then let go of.
+		{"badly", 1, nil, false, 1, "\x1b[?2026h\x1b[?1049h\x1b[?7h\x1b[?25h\x1b[?1049l\x1b[?2026l"},
 		{"by a signal", -int(syscall.SIGTERM), nil, false, 128 + int(syscall.SIGTERM), leave + syncEnd},
 		{"not started", 0, errors.New("exec format error"), false, 1, letGo},
-		{"a SIGTERM passed on", 7, nil, true, 7, saveCursor + letGo + restoreCursor},
+		{"a SIGTERM passed on", 7, nil, true, 7, "\x1b[?2026h\x1b[?1049h\x1b[?7h\x1b[?25h\x1b[?1049l\x1b[?2026l"},
 	} {
 		playing := make(chan struct{})
 		w, term, _ := byName(t, func(_ string, _, _ []string, signals <-chan os.Signal) (int, error) {
