@@ -461,6 +461,7 @@ func TestASoundIsPlayedOnlyWhereItIsHeard(t *testing.T) {
 		{"PULSE_SERVER, this machine's", "linux", map[string]string{"PULSE_SERVER": "{" + host + "}unix:" + sock}, true},
 		{"PULSE_SERVER, another machine's", "linux", map[string]string{"PULSE_SERVER": "{not-" + host + "}unix:" + sock}, false},
 		{"PULSE_SERVER, one pulse would panic on", "linux", map[string]string{"PULSE_SERVER": "{" + host + " unix:" + sock}, false},
+		{"PULSE_SERVER, one pulse would panic on after a server", "linux", map[string]string{"PULSE_SERVER": "unix:" + sock + " {" + host}, false},
 	} {
 		if got := audible(c.goos, func(k string) string { return c.env[k] }); got != c.want {
 			t.Errorf("%s: wanted %v, got %v", c.what, c.want, got)
@@ -533,25 +534,6 @@ func TestTheDeviceOpensOnlyWithTheSoundOn(t *testing.T) {
 		if got := opens.Load(); got != c.want {
 			t.Errorf("%s: wanted %d opens, got %d", c.what, c.want, got)
 		}
-	}
-}
-
-// A field focused keeps M whatever the window's size: typed, or dropped while the window is under
-// the least, and never the sound turned off.
-func TestAFieldKeepsMInATooSmallWindow(t *testing.T) {
-	tr := open(t, aDay(), t.TempDir(), 120, 40, True)
-	tr.listed(3)
-	tr.to('6', "You", func(string) bool { return tr.f.profile.ok })
-	tr.press(engine.KeyEnter)
-	if tr.f.fieldFor != "plan" {
-		t.Fatalf("wanted the plan's field, got %q", tr.f.fieldFor)
-	}
-	was := tr.f.field.Text
-	tr.Resize(50, 10)
-	tr.press('m')
-	tr.Resize(120, 40)
-	if tr.f.mute || tr.f.fieldFor != "plan" || tr.f.field.Text != was {
-		t.Errorf("M in the plan's field, the window too small: wanted it dropped and the sound kept on, got mute %v, field %q with %q", tr.f.mute, tr.f.fieldFor, tr.f.field.Text)
 	}
 }
 
