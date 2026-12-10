@@ -682,6 +682,29 @@ func TestAGameComingHomeSaysSoAndEscStopsIt(t *testing.T) {
 	}
 }
 
+// The keys after Enter in the frame that opened a game's card are not the floor's: they quit
+// nothing, change no page and open no second card.
+func TestKeysAfterEnterInItsFrameAreNotTheFloors(t *testing.T) {
+	for _, after := range []engine.Key{'q', engine.KeyTab, engine.KeyEnter} {
+		h := &house{list: three(), token: make(chan struct{})} // the token stays out: the card stays up
+		tr := open(t, h, t.TempDir(), 80, 24, True)
+		tr.until("the list", shows("breakshot(6)"))
+		tr.kb.Press(engine.KeyEnter, after)
+		err := tr.frame()
+		tr.kb.Release(engine.KeyEnter, after)
+		if err != nil || tr.f.phase != phCard || tr.f.page != pgGames {
+			t.Errorf("Enter, then %v: wanted the card up on Games, got %v, phase %d, page %d", after, err, tr.f.phase, tr.f.page)
+		}
+		tr.until("the token asked for", func(string) bool { return h.count("token") > 0 })
+		for range 30 {
+			tr.frame()
+		}
+		if n := h.count("token"); n != 1 {
+			t.Errorf("Enter, then %v: wanted one card asking for one token, got %v", after, h.asked)
+		}
+	}
+}
+
 // What went wrong bringing a game home is said in the window, until a key.
 func TestAGameThatCannotComeHomeSaysWhy(t *testing.T) {
 	why := "The newest release of putt does not check out, so nothing of it was touched: the signature is not the studio's."

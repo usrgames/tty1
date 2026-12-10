@@ -11,11 +11,12 @@ import (
 	"glonk.dev/widget"
 )
 
-// The card's motion and its word. Its longest wait is the playing
-// token's own 5 s, which tty1 holds, so no constant here does.
+// The card's motion and its word. Its longest wait is the playing token's own 5 s, which tty1
+// holds, and then sayLeast if the token's answer has something to say.
 const (
 	cardWrite = 0.15 // the name warms: ghost to bright, then bright to plain, half each
 	cardLeast = 0.50
+	sayLeast  = 2.0 // what tty1 says before the game stays up this long, from the first frame showing it
 	escAfter  = 1.0 // "Esc stops." comes up
 	escLine   = "Esc stops."
 	barWidth  = 30 // the download's bar under its line
@@ -51,6 +52,7 @@ type Card struct {
 
 	begun    time.Time // its first Update; zero before it
 	notice   []string
+	noticed  time.Time     // the first live frame that showed the notice; zero before it
 	answered bool          // the token's call has come back
 	tokened  chan []string // where it comes back
 	cancel   context.CancelFunc
@@ -140,9 +142,12 @@ func (k *Card) elapsed() float64 {
 	return k.c.Clock().Sub(k.begun).Seconds()
 }
 
-// ready says whether the game can start: the card has shown its least, the token has answered
-// and the game is home.
-func (k *Card) ready() bool { return k.answered && k.home && k.elapsed() >= cardLeast }
+// ready says whether the game can start: the card has shown its least, the token has answered,
+// what tty1 said of it has been up long enough to read, and the game is home.
+func (k *Card) ready() bool {
+	said := len(k.notice) == 0 || !k.noticed.IsZero() && k.c.Clock().Sub(k.noticed).Seconds() >= sayLeast
+	return k.answered && k.home && k.elapsed() >= cardLeast && said
+}
 
 // hold makes the still, then begins the synchronized update that Run's teardown and tty1's own
 // write of the still go inside, so that the shell never shows between the card and the game.
@@ -201,6 +206,9 @@ func (k *Card) draw(fb *engine.FrameBuffer, e float64, held bool) {
 	}
 	if len(k.notice) > 0 && k.c.Blurb != "" {
 		y++
+	}
+	if len(k.notice) > 0 && k.noticed.IsZero() {
+		k.noticed = k.c.Clock()
 	}
 	for _, said := range k.notice {
 		for _, line := range wrap(said, m) {

@@ -789,8 +789,8 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 			continue
 		}
 		f.keyPage(e.Key, press)
-		if f.play != "" {
-			return engine.ErrQuit // home and current: it starts
+		if f.phase == phCard {
+			return nil // a game's card opened: the rest of this frame's keys are not the floor's
 		}
 		if f.field != nil {
 			return nil // the rest of this frame's keys are not the field's

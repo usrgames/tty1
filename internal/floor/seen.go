@@ -62,12 +62,13 @@ func played(dir string, now time.Time, version string) {
 }
 
 // choose keeps the intro's setting in dir. Choosing full forgets the day it last played, so that
-// the next launch shows it.
-func choose(dir, word string) {
+// the next launch shows it. It returns what it kept, or tried to: a write that fails is ignored.
+func choose(dir, word string) state {
 	s := load(dir)
 	s.Intro = word
 	if word == "full" {
 		s.IntroDay = ""
 	}
 	_ = s.save(dir)
+	return s
 }

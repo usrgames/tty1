@@ -124,13 +124,16 @@ func TestTheTerminalIsRestoredAfterAGameIsKilled(t *testing.T) {
 	}
 }
 
-// The game starts on the terminal tty1 held raw across the gap after its card, so that nothing
-// typed then shows over the card's still.
-func TestAGameStartsOnTheTerminalHeldRaw(t *testing.T) {
+// The game starts on the terminal as the player had it, not as tty1 held it raw across the gap
+// after its card: what it prints after its own Run, or as it fails, comes out as lines.
+func TestAGameStartsOnTheTerminalAsThePlayerHadIt(t *testing.T) {
 	p := play(t)
 	modes, _ := os.ReadFile(p.modes)
-	if fields := strings.Fields(string(modes)); !slices.Contains(fields, "-icanon") || !slices.Contains(fields, "-echo") {
-		t.Errorf("wanted the game started on a raw terminal, found it\n%s", modes)
+	fields := strings.Fields(string(modes))
+	for _, want := range []string{"icanon", "echo", "opost", "onlcr"} {
+		if !slices.Contains(fields, want) {
+			t.Errorf("wanted the game started with %s on, found the terminal\n%s", want, modes)
+		}
 	}
 }
 
@@ -164,6 +167,14 @@ func TestTty1AloneOffATerminalPrintsItsHelp(t *testing.T) {
 // was before tty1 once it has ended.
 func byNameOn(t *testing.T, script string, args ...string) (int, string) {
 	t.Helper()
+	return ptyRun(t, script, nil, append([]string{"putt"}, args...)...)
+}
+
+// ptyRun runs tty1 with args on a terminal 80 by 24 that answers nothing, with putt home as the
+// script given, runs during while tty1 runs if it is not nil, and returns tty1's status and all
+// the terminal was sent. The terminal is as it was before tty1 once it has ended.
+func ptyRun(t *testing.T, script string, during func(tty1 *os.Process, shown func() string), args ...string) (int, string) {
+	t.Helper()
 	master, slave := openPty(t)
 	fd := int(slave.Fd())
 	if err := unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Col: 80, Row: 24}); err != nil {
@@ -183,18 +194,21 @@ func byNameOn(t *testing.T, script string, args ...string) (int, string) {
 		t.Fatal(err)
 	}
 	shown := collect(master)
-	cmd := tty1(append([]string{"TTY1_HOME=" + home}, nowhere...), append([]string{"putt"}, args...)...)
+	cmd := tty1(append([]string{"TTY1_HOME=" + home}, nowhere...), args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
+	if during != nil {
+		during(cmd.Process, shown)
+	}
 	select {
 	case <-done:
 	case <-time.After(10 * time.Second):
 		cmd.Process.Kill()
-		t.Fatalf("wanted tty1 putt to end within 10 s, and it had shown %q", shown())
+		t.Fatalf("wanted tty1 %s to end within 10 s, and it had shown %q", strings.Join(args, " "), shown())
 	}
 	if after, _ := unix.IoctlGetTermios(fd, getTermios); *after != *before {
 		t.Errorf("the terminal was left as\n%+v\nnot as it was\n%+v", after, before)
@@ -227,5 +241,26 @@ func TestAGameByNameOnATerminalEndsAsItDid(t *testing.T) {
 	}
 	if status, _ = byNameOn(t, "kill -TERM $$"); status != 128+int(syscall.SIGTERM) {
 		t.Errorf("tty1 putt that a SIGTERM ends: wanted status %d, got %d", 128+int(syscall.SIGTERM), status)
+	}
+}
+
+// A signal that comes while tty1 asks the terminal what it can do, before the floor or a game's
+// card, ends tty1 as it would have, once the terminal is back as the question found it: nothing
+// drawn and no game started.
+func TestASignalAsTty1AsksTheTerminalEndsIt(t *testing.T) {
+	for _, c := range []struct {
+		sent syscall.Signal
+		args []string
+	}{{syscall.SIGTERM, nil}, {syscall.SIGHUP, nil}, {syscall.SIGINT, nil}, {syscall.SIGHUP, []string{"putt"}}, {syscall.SIGTERM, []string{"putt"}}} {
+		what := "tty1 " + strings.Join(c.args, " ") + ", " + c.sent.String()
+		marked := filepath.Join(t.TempDir(), "started")
+		status, shown := ptyRun(t, "touch "+marked, func(tty1 *os.Process, shown func() string) {
+			waitFor(t, "the terminal asked", func() bool { return strings.Contains(shown(), "\x1b[c") })
+			tty1.Signal(c.sent)
+		}, c.args...)
+		_, err := os.Stat(marked)
+		if status != 128+int(c.sent) || strings.Contains(shown, "\x1b[?1049h") || err == nil {
+			t.Errorf("%s: wanted status %d, nothing drawn and no game, got %d, started %v and %q", what, 128+int(c.sent), status, err == nil, shown)
+		}
 	}
 }
