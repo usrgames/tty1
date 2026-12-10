@@ -486,10 +486,14 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 		return engine.ErrQuit // brought home: it starts
 	}
 	if day(f.now()) != f.litDay {
-		// The arcade's day turned over: nothing is lit, and today's boards are another day's.
+		// The arcade's day turned over: nothing is lit, and today's boards and stamps are another
+		// day's.
 		f.lighten()
 		for i := range f.tiles {
-			f.tiles[i].asked, f.tiles[i].best, f.tiles[i].yours = false, "", ""
+			f.tiles[i].asked, f.tiles[i].best, f.tiles[i].yours, f.tiles[i].stamps = false, "", "", ""
+		}
+		if f.signedIn {
+			f.askStamps()
 		}
 	}
 	f.see()

@@ -466,7 +466,8 @@ func TestScoresAreAPlayersAndAskedOfTheGamesDrawn(t *testing.T) {
 	}
 }
 
-// At midnight UTC, with the floor open, what was lit goes out and today's boards are asked again.
+// At midnight UTC, with the floor open, what was lit goes out and today's boards and stamps are
+// asked again.
 func TestTheArcadesDayTurnsOverOnAnOpenFloor(t *testing.T) {
 	dir := t.TempDir()
 	Started(dir, "breakshot", day9)
@@ -483,9 +484,11 @@ func TestTheArcadesDayTurnsOverOnAnOpenFloor(t *testing.T) {
 	if !f.lit["breakshot"] {
 		t.Fatal("wanted breakshot lit on the day it was started")
 	}
-	asked := h.times("scores breakshot")
+	asked, stamps := h.times("scores breakshot"), h.times("stamps")
 	now = day9.Add(6 * time.Hour)
-	tr.until("the new day's board", func(string) bool { return h.times("scores breakshot") > asked })
+	tr.until("the new day's board and stamps", func(string) bool {
+		return h.times("scores breakshot") > asked && h.times("stamps") > stamps
+	})
 	if f.lit["breakshot"] {
 		t.Error("breakshot still lit on the next day")
 	}
