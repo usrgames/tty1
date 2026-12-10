@@ -748,7 +748,7 @@ func (a *App) play(ctx context.Context, name string, args []string) int {
 	}
 	// With no list, a word may be a game or a slip of the fingers: it is not taken for a game.
 	if errors.As(err, new(noList)) {
-		return a.misuse(fmt.Sprintf("tty1 does not know %q, and could not read the list of games to look for it.", name))
+		return a.misuse(fmt.Sprintf("tty1 does not know %q: the list of games could not be read.", name))
 	}
 	if err != nil {
 		return a.status(err)
