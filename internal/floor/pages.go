@@ -1,6 +1,7 @@
 package floor
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -110,7 +111,8 @@ type pages struct {
 	prizeAt                   float64 // when the faced prize was redeemed
 	yes                       prize   // the prize a yes is asked for, at the price seen
 
-	signStep    int // 0 the email, 1 the code, 2 a handle
+	signStep    int  // 0 the email, 1 the code, 2 a handle
+	signing     bool // a sign-in's call is out; its answer always comes, as none is dropped
 	email, code string
 }
 
@@ -1416,8 +1418,10 @@ func (f *Floor) keyYou(k engine.Key, press bool) {
 		if !press || f.busy {
 			return
 		}
-		if !f.signedIn && f.reseat() && f.signedIn {
-			return // signed in from another terminal since the floor last looked
+		if !f.signedIn {
+			if f.reseat(); f.signedIn {
+				return // signed in from another terminal since: the rows were a guest's
+			}
 		}
 		switch {
 		case !f.signedIn && f.refused != "":
@@ -1492,7 +1496,7 @@ var signSteps = []string{"email", "code", "handle"}
 // and the sign-in at the step that draws it: one who left, or started again, has the step moved
 // on, and Enter there takes it up.
 func (f *Floor) focusOnYou(which, text string) {
-	if f.page == pgYou && signSteps[f.signStep] == which {
+	if !f.signedIn && f.page == pgYou && signSteps[f.signStep] == which {
 		f.focus(which, text)
 	}
 }
@@ -1511,7 +1515,7 @@ func (f *Floor) updateField(in *engine.Input) {
 		f.leaveField()
 		return
 	}
-	if !f.field.Update(in) || f.busy {
+	if !f.field.Update(in) || f.busy || f.signing {
 		return
 	}
 	text := f.field.Text
@@ -1549,11 +1553,14 @@ func (f *Floor) updateField(in *engine.Input) {
 		if email == "" {
 			return
 		}
-		f.busy = true
+		f.signing = true
 		f.call(func(ctx context.Context) func() {
 			err := f.tty1.Login(ctx, email)
 			return func() {
-				f.busy = false
+				f.signing = false
+				if f.seatTaken(err) {
+					return
+				}
 				if err != nil {
 					f.tell(failed(err, words.WhetherMailed))
 					return
@@ -1567,12 +1574,13 @@ func (f *Floor) updateField(in *engine.Input) {
 			return
 		}
 		email := f.email
-		f.busy = true
+		f.signing = true
 		f.call(func(ctx context.Context) func() {
 			pick, err := f.tty1.Code(ctx, email, text)
 			return func() {
-				f.busy = false
+				f.signing = false
 				switch {
+				case f.seatTaken(err):
 				case err == nil && pick:
 					f.code, f.signStep = text, 2
 					f.focusOnYou("handle", "")
@@ -1595,12 +1603,13 @@ func (f *Floor) updateField(in *engine.Input) {
 			f.tell(words.BadHandle)
 			return
 		}
-		f.busy = true
+		f.signing = true
 		f.call(func(ctx context.Context) func() {
 			err := f.tty1.Create(ctx, handle)
 			return func() {
-				f.busy = false
+				f.signing = false
 				switch {
+				case f.seatTaken(err):
 				case err == nil:
 					f.welcome()
 				case arcade.Kind(err) == "taken" || arcade.Kind(err) == "handle":
@@ -1614,6 +1623,18 @@ func (f *Floor) updateField(in *engine.Input) {
 			}
 		})
 	}
+}
+
+// seatTaken is a sign-in refused as a session is kept here now, which it never writes over: the
+// floor reads the seat again, and is that player's or says why the session is not used.
+func (f *Floor) seatTaken(err error) bool {
+	if !errors.Is(err, ErrSeat) {
+		return false
+	}
+	if !f.reseat() && !f.signedIn {
+		f.said = cmp.Or(f.refused, endedLine) // or kept though ended, as when it cannot be removed
+	}
+	return true
 }
 
 // welcome is a sign-in done: the floor is the player's, back on the page it started from.

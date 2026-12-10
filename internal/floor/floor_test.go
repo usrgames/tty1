@@ -406,10 +406,28 @@ func (h *house) SetPlan(_ context.Context, seat int, plan string) error {
 	return err
 }
 func (h *house) Login(ctx context.Context, email string) error {
+	if err := h.free("login " + email); err != nil {
+		return err
+	}
 	defer h.in(ctx)()
 	return h.change("login " + email)
 }
+
+// free refuses a sign-in, noted as not sent, over a session kept, used or refused, as tty1 does.
+func (h *house) free(call string) error {
+	h.mu.Lock()
+	taken := h.handle != "" || h.refused != ""
+	h.mu.Unlock()
+	if taken {
+		h.note("unsent " + call)
+		return ErrSeat
+	}
+	return nil
+}
 func (h *house) Code(ctx context.Context, email, code string) (bool, error) {
+	if err := h.free("code " + email + " " + code); err != nil {
+		return false, err
+	}
 	defer h.in(ctx)()
 	if err := h.change("code " + email + " " + code); err != nil {
 		return false, err
@@ -423,6 +441,9 @@ func (h *house) Code(ctx context.Context, email, code string) (bool, error) {
 	return false, nil
 }
 func (h *house) Create(_ context.Context, handle string) error {
+	if err := h.free("create " + handle); err != nil {
+		return err
+	}
 	if err := h.change("create " + handle); err != nil {
 		return err
 	}

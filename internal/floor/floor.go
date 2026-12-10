@@ -166,6 +166,7 @@ type Floor struct {
 
 	handle, mark string
 	seat         int           // the session's, as Player last read it
+	dead         int           // a seat whose session the arcade ended but could not be removed
 	refused      string        // why a session kept here is not used, if it is not
 	stamps       arcade.Stamps // the player's, for every game, whether its tile is up yet
 	signedIn     bool
@@ -237,6 +238,7 @@ func New(t Tty1, c Config) *Floor {
 	f.ctx, f.end = context.WithCancel(context.Background())
 	f.answers = make(chan func(), 64)
 	f.calls = make(chan struct{}, atOnce)
+	f.dead = -1
 	f.lighten()
 	f.setRows(t.Home(), load(c.Dir))
 	f.sit()
@@ -300,6 +302,7 @@ func (f *Floor) reseat() bool {
 	f.forget()
 	switch {
 	case f.signedIn:
+		f.field, f.fieldFor, f.signStep, f.code = nil, "", 0, "" // a guest's sign-in is over
 		f.askPlayer()
 		f.said = words.SignedIn(f.handle)
 	case f.refused != "":
@@ -313,6 +316,9 @@ func (f *Floor) reseat() bool {
 // sit reads who tty1 keeps signed in again, and says whether the session kept changed.
 func (f *Floor) sit() bool {
 	s := f.tty1.Player()
+	if s.N == f.dead {
+		s.Handle, s.SignedIn = "", false // still kept, though the arcade ended it: a guest's floor
+	}
 	moved := s.N != f.seat
 	f.handle, f.signedIn, f.seat, f.refused = s.Handle, s.SignedIn, s.N, s.Refused
 	return moved
@@ -563,7 +569,9 @@ func (f *Floor) answered(err error) bool {
 	if arcade.Kind(err) == "session" || errors.Is(err, ErrSeat) {
 		// Another terminal may have signed in or out since: the floor becomes whoever is kept now.
 		if !f.reseat() && arcade.Kind(err) == "session" {
-			f.signedIn, f.said = false, endedLine // a session file that could not be removed
+			// The session file could not be removed: the floor is a guest's until another is kept.
+			f.dead = f.seat
+			f.handle, f.signedIn, f.said = "", false, endedLine
 			f.forget()
 		}
 		return false
@@ -675,6 +683,9 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 			f.setPage(int(e.Key-'1'), false)
 			continue
 		case (e.Key == 's' || e.Key == 'S') && !f.signedIn:
+			if f.signing {
+				continue // the sign-in's call is out
+			}
 			f.reseat() // another terminal may have signed in, or out, since the floor last looked
 			switch {
 			case f.signedIn:

@@ -19,7 +19,6 @@ import (
 	"usr.games/tty1/internal/fetch"
 	"usr.games/tty1/internal/floor"
 	"usr.games/tty1/internal/version"
-	"usr.games/tty1/internal/words"
 )
 
 // leave is what a game turns off as it ends: its colours, the keyboard protocol it pushed, focus,
@@ -258,15 +257,11 @@ func (s *asked) as(seat int) (arcade.Session, arcade.Client, error) {
 	return s.signed()
 }
 
-// free refuses a sign-in over a session kept here, as tty1 login does, in the words the floor
-// shows for it: the floor never writes over one.
+// free refuses a sign-in, with floor.ErrSeat, over a session kept here, used or refused, as tty1
+// login refuses: the floor never writes over one, and reads the seat again to show whose it is.
 func (s *asked) free() error {
-	kept, ok, err := s.a.signedIn()
-	switch {
-	case err != nil:
-		return errors.New(printed(err))
-	case ok:
-		return errors.New(words.Already(kept.Handle))
+	if _, ok, err := s.a.signedIn(); ok || err != nil {
+		return floor.ErrSeat
 	}
 	return nil
 }
