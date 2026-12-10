@@ -71,7 +71,7 @@ func (f *Floor) wall() lay {
 		cols = f.cols
 	}
 	l.cols, l.cw = cols, cwOf(cols)
-	l.side = cols == 1 && !l.words
+	l.side = (cols == 1 || f.page == pgBoards) && !l.words // Boards: each board beside its screen
 	l.top = l.header + 2
 	if l.side {
 		l.bot = l.foot - 1
@@ -120,7 +120,7 @@ func (l lay) across() int {
 
 // slideRow is the row the wall is centred on: the cursor's, or on the way to it.
 func (f *Floor) slideRow(l lay) float64 {
-	to := float64(f.sel / l.cols)
+	to := float64(f.pos(f.view()) / l.cols)
 	k := (f.t - f.slideAt) / slideLen
 	if k >= 1 || k < 0 {
 		return to
@@ -179,23 +179,29 @@ func (f *Floor) greenCell(c engine.Cell, t tileGeo) engine.Cell {
 	return fromHalves(f.dark(f.look(top, t), t.far), f.dark(f.look(bot, t), t.far))
 }
 
-// drawWall draws the header, the tiles, the box on the one faced and the foot.
+// drawWall draws the header, the page's tiles, the box on the one faced and the foot.
 func (f *Floor) drawWall(fb *engine.FrameBuffer) {
 	l := f.wall()
 	fr := f.slideRow(l)
-	f.drawn = f.drawn[:0]
-	for i := range f.tiles {
+	f.drawn, f.showing = f.drawn[:0], f.showing[:0]
+	v := f.view()
+	for p, i := range v {
 		g := &f.tiles[i]
-		row := i / l.cols
-		y, in := l.at(i, fr)
+		row := p / l.cols
+		y, in := l.at(p, fr)
 		if !in {
 			continue // nothing of it in the window
 		}
 		f.drawn = append(f.drawn, i)
-		x := l.x0 + (i%l.cols)*(l.across()+4)
+		f.showing = append(f.showing, i)
+		x := l.x0 + (p%l.cols)*(l.across()+4)
 		r := rect{x, y, l.tw, l.th}
 		far := clamp01(math.Abs(float64(row) - fr))
-		f.tileWords(fb, l, r, i, far)
+		if f.page == pgBoards {
+			f.boardWords(fb, l, r, i, far)
+		} else {
+			f.tileWords(fb, l, r, i, far)
+		}
 		if l.words || g.pic == nil {
 			continue
 		}
@@ -226,15 +232,18 @@ func (f *Floor) drawWall(fb *engine.FrameBuffer) {
 		}
 	}
 	f.drawHeader(fb, 1, f.w-2, l.header)
-	drawKeys(fb, 1, l.foot, f.foot())
-	if len(f.tiles) == 0 {
+	drawKeys(fb, 1, l.foot, f.foot(l))
+	if len(v) == 0 {
 		return
 	}
 
 	// The box stays in the middle; the wall slides through it.
-	box := rect{l.x0 + (f.sel%l.cols)*(l.across()+4) - 1, l.mid - 1, l.across() + 2, l.boxH}
+	box := rect{l.x0 + (f.pos(v)%l.cols)*(l.across()+4) - 1, l.mid - 1, l.across() + 2, l.boxH}
 	f.drawBox(fb, box, plain)
 	f.g.box = box
+	if f.page == pgBoards && l.th < 14 {
+		say(fb, box.x+2, box.y, " "+f.tiles[f.sel].Name+"(6) ", plain) // no room inside
+	}
 	if l.side {
 		return
 	}

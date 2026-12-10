@@ -12,7 +12,7 @@ tty1 doctor             # say what this terminal can do
 tty1 man rustwake       # a game's manual page, or tty1's own with no name
 ```
 
-`tty1` alone, in a terminal, opens the floor: a wall of the games to walk with the arrows or `h` `j` `k` `l`, the one you face in its own colours and its picture. Enter plays it, bringing it home or up to date first, and the floor comes back when the game ends. `+` and `-` choose one to three columns, `?` shows the keys, and `q` quits. Signed in, the wall also shows today's best, yours and your stamps. Off a terminal, `tty1` alone prints its help.
+`tty1` alone, in a terminal, opens the floor: a wall of the games to walk with the arrows or `h` `j` `k` `l`, the one you face in its own colours and its picture. Enter plays it, bringing it home or up to date first, and the floor comes back when the game ends. `+` and `-` choose one to three columns, `?` shows the keys, and `q` quits. Signed in, the wall also shows today's best, yours and your stamps. `Tab` and `Shift+Tab` step the floor's pages, and `1` to `6` go to one: Games, the wall; Today, your day on one sheet; Boards, today's best of each game beside its picture; Card, this week's card; Prizes, the counter; and You, your profile, your plan and signing out. `Esc` goes back a step, and then to Games. A guest signs in on You, or with `S` from any page, as `tty1 login` signs in. Off a terminal, `tty1` alone prints its help.
 
 `tty1 run rustwake` does the same as `tty1 rustwake`. A command's own name, such as `ls`, is always the command and never a game's.
 
@@ -117,7 +117,8 @@ Four variables point it elsewhere, for trying it out: `TTY1_HOME` for the folder
 | `main.go` | Wires the commands to this machine: its folders, its clock, the real network, its terminal. |
 | `man/tty1.1` | The manual page. It is built into the program, and `tty1 man` shows it. A test holds it to the help. |
 | `internal/cli` | The commands, and the order their steps go in. |
-| `internal/floor` | The floor: the wall, its keys, and what it keeps. |
+| `internal/floor` | The floor: the wall, its pages, its keys, and what it keeps. |
+| `internal/words` | The sentences the commands and the floor both say. |
 | `internal/fetch` | What is asked of the network: the site's list and its pictures, and a program's releases. |
 | `internal/release` | Decides whether a release is the studio's: checks the signature of its manifest, then each file against the manifest. |
 | `internal/release/allowed_signers` | The one key `tty1` trusts, the studio's root, built into the program. It is the list published at `usr.games/etc/allowed_signers`. |

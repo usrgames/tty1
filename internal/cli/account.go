@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"usr.games/tty1/internal/arcade"
+	"usr.games/tty1/internal/words"
 )
 
 // errStopped is a prompt left with Ctrl-C or the end of the input.
@@ -109,10 +110,10 @@ func (a *App) login(ctx context.Context) error {
 	c := a.client(a.Relay)
 	if a.Relay != arcade.Relay {
 		// The email and the code go wherever TTY1_RELAY says, which a player should see.
-		fmt.Fprintf(a.Out, "Signing in at %s, which TTY1_RELAY names.\n", a.Relay)
+		fmt.Fprintln(a.Out, words.SigningAt(a.Relay))
 	}
 
-	email, err := a.ask(ctx, "Email:")
+	email, err := a.ask(ctx, words.Email)
 	if err != nil {
 		return err
 	}
@@ -120,13 +121,13 @@ func (a *App) login(ctx context.Context) error {
 		return errors.New("An email is needed to sign in. Nothing was done.")
 	}
 	if err := c.Login(ctx, email); err != nil {
-		return a.changed(err, "a code was sent", "tty1 login asks for a new one.")
+		return a.changed(err, words.WhetherMailed, "tty1 login asks for a new one.")
 	}
-	fmt.Fprintln(a.Out, "A code is on its way to you. It is good for 10 minutes.")
+	fmt.Fprintln(a.Out, words.CodeSent)
 
 	var signed arcade.Signed
 	for {
-		code, err := a.ask(ctx, "Code:")
+		code, err := a.ask(ctx, words.Code)
 		if err != nil {
 			return err
 		}
@@ -140,22 +141,22 @@ func (a *App) login(ctx context.Context) error {
 		}
 		if err != nil {
 			// A code that worked is used up, and a session it made is never kept here.
-			return a.changed(err, "the code worked", "tty1 login asks for a new one.")
+			return a.changed(err, words.WhetherCode, "tty1 login asks for a new one.")
 		}
 		break
 	}
 
 	if signed.Ticket != "" {
 		ticket := signed.Ticket
-		fmt.Fprintln(a.Out, "Pick a handle, the name other players see.")
-		fmt.Fprintln(a.Out, "3 to 16 lowercase letters and digits.")
+		fmt.Fprintln(a.Out, words.PickHandle)
+		fmt.Fprintln(a.Out, words.HandleRule)
 		for {
-			handle, err := a.ask(ctx, "Handle:")
+			handle, err := a.ask(ctx, words.Handle)
 			if err != nil {
 				return err
 			}
 			if !arcade.Handle(handle) {
-				fmt.Fprintln(a.Err, "A handle is 3 to 16 lowercase letters and digits.")
+				fmt.Fprintln(a.Err, words.BadHandle)
 				continue
 			}
 			signed, err = c.Create(ctx, ticket, handle)
@@ -167,18 +168,26 @@ func (a *App) login(ctx context.Context) error {
 				return fmt.Errorf("%s tty1 login starts again.", said(err))
 			}
 			if err != nil {
-				return a.changed(err, "the account "+handle+" was created", "tty1 login signs you in to it if it was.")
+				return a.changed(err, words.WhetherCreated(handle), "tty1 login signs you in to it if it was.")
 			}
 			break
 		}
 	}
 
+	if err := a.keep(ctx, c, signed); err != nil {
+		return err
+	}
+	fmt.Fprintln(a.Out, words.SignedIn(signed.Handle))
+	return nil
+}
+
+// keep keeps a session a sign-in made, as tty1 login and the floor's sign-in both do.
+func (a *App) keep(ctx context.Context, c arcade.Client, signed arcade.Signed) error {
 	if err := arcade.Save(a.Shelf.Session(), arcade.Session{Relay: a.Relay, Handle: signed.Handle, Token: signed.Token}); err != nil {
 		// A session nothing here remembers could never be ended from here: it is ended now.
 		c.Logout(ctx, signed.Token)
 		return fmt.Errorf("The session could not be kept, so tty1 signed out again: %w.", err)
 	}
-	fmt.Fprintf(a.Out, "Signed in as %s.\n", signed.Handle)
 	return nil
 }
 
@@ -258,7 +267,7 @@ func (a *App) who(ctx context.Context, flag string) error {
 		if p.Where == "playing" {
 			where = "playing"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\n", marked(p.Handle, p.Mark), p.Game, where)
+		fmt.Fprintf(w, "%s\t%s\t%s\n", words.Marked(p.Handle, p.Mark), p.Game, where)
 	}
 	return w.Flush()
 }
@@ -274,42 +283,29 @@ func (a *App) profile(ctx context.Context, handle string) error {
 		handle = s.Handle
 	}
 	if !arcade.Handle(handle) {
-		return errors.New("A handle is 3 to 16 lowercase letters and digits.")
+		return errors.New(words.BadHandle)
 	}
 	p, err := a.client(s.Relay).ProfileOf(ctx, s.Token, handle)
 	if err != nil {
 		return a.answered(err)
 	}
-	fmt.Fprintln(a.Out, marked(p.Handle, p.Mark))
+	fmt.Fprintln(a.Out, words.Marked(p.Handle, p.Mark))
 	if p.Title != "" {
 		fmt.Fprintln(a.Out, p.Title)
 	}
-	fmt.Fprintln(a.Out, "Since", p.Since)
+	fmt.Fprintln(a.Out, words.Since(p.Since))
 	if p.Tickets != nil {
-		fmt.Fprintln(a.Out, "Tickets:", *p.Tickets)
+		fmt.Fprintln(a.Out, words.Balance(*p.Tickets))
 	}
 	if len(p.Games) == 0 {
 		// It counts matches alone, which a score of a daily rack is not.
-		fmt.Fprintln(a.Out, "No matches played yet.")
+		fmt.Fprintln(a.Out, words.NoMatches)
 	}
 	for _, g := range p.Games {
-		matches := "matches"
-		if g.Matches == 1 {
-			matches = "match"
-		}
-		won := ""
-		switch {
-		case !g.Won.Sent:
-			// An arcade from before it counted wins: the line as it was.
-		case g.Won.N == 0:
-			won = ", none won"
-		default:
-			won = fmt.Sprintf(", %d won", g.Won.N)
-		}
-		fmt.Fprintf(a.Out, "Plays %s (%d %s%s)\n", g.Game, g.Matches, matches, won)
+		fmt.Fprintln(a.Out, words.Plays(g.Game, g.Matches, g.Won))
 	}
 	if p.Plan != "" {
-		fmt.Fprintln(a.Out, fit("Plan: "+Clean(p.Plan)))
+		fmt.Fprintln(a.Out, fit(words.Plan(Clean(p.Plan))))
 	}
 	return nil
 }
@@ -337,7 +333,7 @@ func (a *App) scores(ctx context.Context, game string) error {
 	}
 	wide := len("HANDLE")
 	for _, p := range rows {
-		wide = max(wide, utf8.RuneCountInString(marked(p.Handle, p.Mark)))
+		wide = max(wide, utf8.RuneCountInString(words.Marked(p.Handle, p.Mark)))
 	}
 	fmt.Fprintf(a.Out, "%s today, %s (UTC)\n", game, b.Day)
 	fmt.Fprintf(a.Out, "RANK  %-*s  SCORE\n", wide, "HANDLE")
@@ -346,7 +342,7 @@ func (a *App) scores(ctx context.Context, game string) error {
 		if mine(p) {
 			mark = "  you"
 		}
-		fmt.Fprintf(a.Out, "%4d  %-*s  %5d%s\n", p.Rank, wide, marked(p.Handle, p.Mark), p.Score, mark)
+		fmt.Fprintf(a.Out, "%4d  %-*s  %5d%s\n", p.Rank, wide, words.Marked(p.Handle, p.Mark), p.Score, mark)
 	}
 	return nil
 }
@@ -361,7 +357,7 @@ func (a *App) card(ctx context.Context, flag string) error {
 	if flag != "" {
 		if err := c.SetCardOff(ctx, s.Token, flag == "--off"); err != nil {
 			// As with who, asking again is safe: it sets the choice, it does not flip it.
-			return a.changed(err, "your card is "+strings.TrimPrefix(flag, "--"), "tty1 card "+flag+" again makes sure.")
+			return a.changed(err, words.WhetherCard(strings.TrimPrefix(flag, "--")), "tty1 card "+flag+" again makes sure.")
 		}
 		if flag == "--off" {
 			fmt.Fprintln(a.Out, "Your card is off. Runs punch no boxes, and the card pays nothing.")
@@ -382,16 +378,10 @@ func (a *App) card(ctx context.Context, flag string) error {
 		return nil
 	}
 	if len(card.Boxes) == 0 {
-		fmt.Fprintln(a.Out, "The arcade has no card this week.")
+		fmt.Fprintln(a.Out, words.NoCard)
 		return nil
 	}
-	have := 0
-	for _, b := range card.Boxes {
-		if b.Punched {
-			have++
-		}
-	}
-	fmt.Fprintf(a.Out, "This week's card, %s to %s (UTC)   %d of %d\n\n", card.Week.Format("2 Jan"), card.Until.Format("2 Jan"), have, len(card.Boxes))
+	fmt.Fprintf(a.Out, "%s\n\n", words.CardHead(card))
 	w := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', 0)
 	for _, b := range card.Boxes {
 		mark := "○"
@@ -404,9 +394,9 @@ func (a *App) card(ctx context.Context, flag string) error {
 	// What a box pays, if the arcade said: nothing before the card pays.
 	switch {
 	case card.Pays.Sent && card.Pays.N == 0:
-		fmt.Fprintln(a.Out, "\nThe card pays nothing yet. A new card comes each Monday.")
+		fmt.Fprintln(a.Out, "\nThe card pays nothing yet. "+words.NewCard)
 	case card.Pays.Sent && card.Pays.N > 0:
-		fmt.Fprintf(a.Out, "\nEach box pays %s, once. A new card comes each Monday.\n", tickets(card.Pays.N))
+		fmt.Fprintf(a.Out, "\n%s %s\n", words.Pays(card.Pays.N), words.NewCard)
 	}
 	return nil
 }
@@ -431,12 +421,12 @@ func (a *App) plan(ctx context.Context, text []string) error {
 		return nil
 	}
 	if err := c.SetPlan(ctx, s.Token, text[0]); err != nil {
-		return a.changed(err, "your plan changed", "tty1 plan shows what it is now.")
+		return a.changed(err, words.WhetherPlan, "tty1 plan shows what it is now.")
 	}
 	if strings.TrimSpace(text[0]) == "" {
-		fmt.Fprintln(a.Out, "Your plan is cleared.")
+		fmt.Fprintln(a.Out, words.PlanCleared)
 	} else {
-		fmt.Fprintln(a.Out, "Your plan is set.")
+		fmt.Fprintln(a.Out, words.PlanSet)
 	}
 	return nil
 }
@@ -456,22 +446,30 @@ func (a *App) logout(ctx context.Context) error {
 		fmt.Fprintln(a.Out, "No one is signed in.")
 		return nil
 	}
+	said, err := a.signOut(ctx, s)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintln(a.Out, fit(said))
+	return nil
+}
+
+// signOut signs a session out here and at the arcade, as tty1 logout and the floor both do, and
+// returns what to say of it.
+func (a *App) signOut(ctx context.Context, s arcade.Session) (string, error) {
 	told := a.client(s.Relay).Logout(ctx, s.Token)
 	// Signed out here whatever the arcade said: the player asked for this machine to forget them.
 	if err := arcade.Remove(a.Shelf.Session()); err != nil {
-		return err
+		return "", err
 	}
 	switch {
 	case told == nil || arcade.Kind(told) == "session":
-		fmt.Fprintln(a.Out, "Signed out.")
+		return "Signed out.", nil
 	case arcade.Kind(told) != "":
-		fmt.Fprintln(a.Out, "Signed out here; the arcade could not be told,")
-		fmt.Fprintln(a.Out, "so the session ends by itself after 180 days unused.")
-	default:
-		// With the session forgotten here, no command can ask the arcade about it any more.
-		fmt.Fprintln(a.Out, fit("Signed out here. "+a.changed(told, "the session ended at the arcade too", "If not, it ends by itself after 180 days unused.").Error()))
+		return "Signed out here; the arcade could not be told,\nso the session ends by itself after 180 days unused.", nil
 	}
-	return nil
+	// With the session forgotten here, no command can ask the arcade about it any more.
+	return "Signed out here. " + a.changed(told, "the session ended at the arcade too", "If not, it ends by itself after 180 days unused.").Error(), nil
 }
 
 func (a *App) deleteAccount(ctx context.Context) error {
@@ -524,14 +522,7 @@ func (a *App) changed(err error, whether, look string) error {
 	if arcade.Kind(err) != "" {
 		return a.answered(err)
 	}
-	why := "The arcade did not answer, so tty1"
-	switch {
-	case errors.Is(err, context.Canceled):
-		why = "tty1 was stopped before the arcade answered, so it"
-	case errors.Is(err, arcade.ErrUnreachable):
-		why = "The arcade could not be reached, so tty1"
-	}
-	return fmt.Errorf("%s cannot say whether %s. %s", why, whether, look)
+	return errors.New(words.Unsure(err, whether) + " " + look)
 }
 
 // playing asks the arcade for a token for playing, for a game about to run, if a player is signed
@@ -571,38 +562,6 @@ func (a *App) playing(ctx context.Context, game string) (token, relay, uses stri
 	return p.Token, s.Relay, strings.Join(pairs, ",")
 }
 
-// marked returns a handle with the mark its player uses beside it, if they use one.
-func marked(handle string, mark arcade.Symbol) string {
-	if mark == "" {
-		return handle
-	}
-	return handle + " " + string(mark)
-}
-
-// kindHeads are the headings of the kinds of prize tty1 knows; another kind is headed by its name.
-var kindHeads = map[string]string{
-	"mark":  "MARKS, beside your handle",
-	"title": "TITLES, on your profile",
-	"felt":  "FELTS, for breakshot's table",
-	"cue":   "CUES, for breakshot",
-}
-
-// tickets says a count of tickets in words.
-func tickets(n int) string {
-	switch n {
-	case 0:
-		return "no tickets"
-	case 1:
-		return "1 ticket"
-	}
-	return fmt.Sprintf("%d tickets", n)
-}
-
-// prizeWords names a prize in a sentence, as the blue felt or the night owl title.
-func prizeWords(kind, name string) string {
-	return strings.ReplaceAll(name, "-", " ") + " " + kind
-}
-
 // prizes prints the prize counter: the player's tickets, then every prize by kind with its price,
 // and which are theirs and in use.
 func (a *App) prizes(ctx context.Context) error {
@@ -614,7 +573,7 @@ func (a *App) prizes(ctx context.Context) error {
 	if err != nil {
 		return a.answered(err)
 	}
-	fmt.Fprintf(a.Out, "You have %s.\n\n", tickets(c.Tickets))
+	fmt.Fprintf(a.Out, "%s\n\n", words.Have(c.Tickets))
 	wide := 0
 	for _, p := range c.Prizes {
 		wide = max(wide, len(p.Name), len(c.Defaults[p.Kind]))
@@ -636,13 +595,7 @@ func (a *App) prizes(ctx context.Context) error {
 	for _, p := range c.Prizes {
 		if p.Kind != kind {
 			kind = p.Kind
-			head, known := kindHeads[kind]
-			if !known {
-				if head = strings.ToUpper(kind) + "S"; p.Game != "" {
-					head += ", for " + p.Game
-				}
-			}
-			fmt.Fprintln(a.Out, head)
+			fmt.Fprintln(a.Out, words.Shelf(kind, p.Game))
 			// What everyone has of a kind, where it has a name of its own: the green felt.
 			if d := c.Defaults[kind]; d != "" && d != "none" {
 				row(kind, d, "", "free", true)
@@ -651,7 +604,7 @@ func (a *App) prizes(ctx context.Context) error {
 		row(p.Kind, p.Name, string(p.Shows), fmt.Sprint(p.Price), p.Yours)
 	}
 	if len(c.Prizes) == 0 {
-		fmt.Fprintln(a.Out, "The counter is empty for now.")
+		fmt.Fprintln(a.Out, words.EmptyCounter)
 		return nil
 	}
 	fmt.Fprintln(a.Out, "\nTo trade tickets for a prize: tty1 redeem mark dot.")
@@ -672,9 +625,9 @@ func (a *App) redeem(ctx context.Context, kind, name string) error {
 	if err != nil {
 		return a.answered(err)
 	}
-	what := "The " + prizeWords(kind, name)
-	none := fmt.Errorf("The counter has no %s named %s. tty1 prizes lists them.", kind, name)
-	yours := fmt.Errorf("%s is already yours. tty1 use %s %s puts it in use.", what, kind, name)
+	what := "The " + words.Prize(kind, name)
+	none := fmt.Errorf("%s tty1 prizes lists them.", words.NoPrize(kind, name))
+	yours := fmt.Errorf("%s tty1 use %s %s puts it in use.", words.Owned(kind, name), kind, name)
 	var prize *arcade.Prize
 	for i, p := range counter.Prizes {
 		if p.Kind == kind && p.Name == name {
@@ -689,19 +642,15 @@ func (a *App) redeem(ctx context.Context, kind, name string) error {
 	case prize.Yours:
 		return yours
 	case counter.Tickets < prize.Price:
-		have := "none"
-		if counter.Tickets > 0 {
-			have = fmt.Sprint(counter.Tickets)
-		}
-		return fmt.Errorf("%s costs %s, and you have %s.", what, tickets(prize.Price), have)
+		return errors.New(words.Dear(kind, name, prize.Price, counter.Tickets))
 	}
-	fmt.Fprintf(a.Out, "%s costs %d of your %s.\nA prize cannot be traded back.\n", what, prize.Price, tickets(counter.Tickets))
-	typed, err := a.ask(ctx, "Type yes to go on:")
+	fmt.Fprintf(a.Out, "%s\n%s\n", words.Costs(kind, name, prize.Price, counter.Tickets), words.Traded)
+	typed, err := a.ask(ctx, words.Ask)
 	if err != nil {
 		return err
 	}
 	if typed != "yes" {
-		return errors.New("Nothing was redeemed.")
+		return errors.New(words.NotRedeemed)
 	}
 	left, err := c.Redeem(ctx, s.Token, kind, name, prize.Price)
 	switch arcade.Kind(err) {
@@ -710,14 +659,14 @@ func (a *App) redeem(ctx context.Context, kind, name string) error {
 	case "no-prize":
 		return none
 	case "short":
-		return fmt.Errorf("%s costs %s, and you no longer have them. Nothing was redeemed.", what, tickets(prize.Price))
+		return errors.New(words.Short(kind, name, prize.Price))
 	case "price":
-		return fmt.Errorf("%s costs a different number of tickets now, so nothing was redeemed. tty1 prizes shows what it costs.", what)
+		return fmt.Errorf("%s tty1 prizes shows what it costs.", words.Repriced(kind, name))
 	}
 	if err != nil {
-		return a.changed(err, "the tickets were spent", "tty1 prizes shows whether the "+prizeWords(kind, name)+" is yours.")
+		return a.changed(err, words.WhetherSpent, "tty1 prizes shows whether the "+words.Prize(kind, name)+" is yours.")
 	}
-	fmt.Fprintf(a.Out, "%s is yours. %s left.\n", what, sentence(tickets(left)))
+	fmt.Fprintln(a.Out, words.Redeemed(kind, name, left))
 	return nil
 }
 
@@ -730,25 +679,13 @@ func (a *App) use(ctx context.Context, kind, name string) error {
 	err = a.client(s.Relay).Use(ctx, s.Token, kind, name)
 	switch arcade.Kind(err) {
 	case "not-yours":
-		return fmt.Errorf("The %s is not yours yet. To trade tickets for it: tty1 redeem %s %s.", prizeWords(kind, name), kind, name)
+		return fmt.Errorf("%s To trade tickets for it: tty1 redeem %s %s.", words.NotYours(kind, name), kind, name)
 	case "no-prize":
-		return fmt.Errorf("The counter has no %s named %s. tty1 prizes lists them.", kind, name)
+		return fmt.Errorf("%s tty1 prizes lists them.", words.NoPrize(kind, name))
 	}
 	if err != nil {
-		return a.changed(err, "your "+kind+" changed", "tty1 prizes shows what you use.")
+		return a.changed(err, words.WhetherUsed(kind), "tty1 prizes shows what you use.")
 	}
-	words := strings.ReplaceAll(name, "-", " ")
-	switch {
-	case kind == "mark" && name == "none":
-		fmt.Fprintln(a.Out, "Your handle shows no mark now.")
-	case kind == "mark":
-		fmt.Fprintf(a.Out, "Your handle shows the %s mark now.\n", words)
-	case kind == "title" && name == "none":
-		fmt.Fprintln(a.Out, "Your profile shows no title now.")
-	case kind == "title":
-		fmt.Fprintf(a.Out, "Your profile shows the title %s now.\n", words)
-	default:
-		fmt.Fprintf(a.Out, "Your %s is %s from your next game.\n", kind, words)
-	}
+	fmt.Fprintln(a.Out, words.Using(kind, name))
 	return nil
 }

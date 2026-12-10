@@ -1,0 +1,172 @@
+ada at 80x24
+
+ #!/usr/games      Games  Today  Boards  [Card]  Prizes  You    wed 9 dec   ada
+
+
+
+            ┌──────────────────────────────────────────────────────┐
+            │ This week's card, 7 Dec to 13 Dec (UTC)   2 of 5     │
+            ├──────────────────────────────────────────────────────┤
+            │  ●   rustwake     played                Enter  play  │
+            │  ○   rustwake     par                                │
+            │  ●   breakshot    played                             │
+            │  ○   breakshot    par                                │
+            │  ○   putt         played                             │
+            └──────────────────────────────────────────────────────┘
+
+              A new card comes each Monday.
+
+              Card   [on]  off
+
+
+
+
+ ↑↓ walk   Tab pages   ? keys   Q quit
+
+
+ada at 120x40
+
+ #!/usr/games                          Games  Today  Boards  [Card]  Prizes  You                      wed 9 dec   ada ★
+
+
+
+
+
+
+
+
+
+
+
+                                ┌──────────────────────────────────────────────────────┐
+                                │ This week's card, 7 Dec to 13 Dec (UTC)   2 of 5     │
+                                ├──────────────────────────────────────────────────────┤
+                                │  ●   rustwake     played                Enter  play  │
+                                │  ○   rustwake     par                                │
+                                │  ●   breakshot    played                             │
+                                │  ○   breakshot    par                                │
+                                │  ○   putt         played                             │
+                                └──────────────────────────────────────────────────────┘
+
+                                  A new card comes each Monday.
+
+                                  Card   [on]  off
+
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓ walk   Tab pages   ? keys   Q quit
+
+
+ada at 60x16
+ #!/usr/games   Games  Today  Boards  [Card]  Prizes  You
+
+  ┌──────────────────────────────────────────────────────┐
+  │ This week's card, 7 Dec to 13 Dec (UTC)   2 of 5     │
+  ├──────────────────────────────────────────────────────┤
+  │  ●   rustwake     played                Enter  play  │
+  │  ○   rustwake     par                                │
+  │  ●   breakshot    played                             │
+  │  ○   breakshot    par                                │
+  │  ○   putt         played                             │
+  └──────────────────────────────────────────────────────┘
+
+    A new card comes each Monday.
+
+
+ ↑↓ walk   Tab pages   ? keys   Q quit
+
+a guest at 80x24
+
+ #!/usr/games      Games  Today  Boards  [Card]  Prizes  You          S sign in
+
+
+
+
+
+
+
+
+                    This week's card: boxes your runs punch.
+
+          Playing as a guest. Press S to sign in and keep your scores.
+
+
+
+
+
+
+
+
+
+ Tab pages   ? keys   Q quit
+
+
+a guest at 120x40
+
+ #!/usr/games                          Games  Today  Boards  [Card]  Prizes  You                  wed 9 dec   S sign in
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                        This week's card: boxes your runs punch.
+
+                              Playing as a guest. Press S to sign in and keep your scores.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Tab pages   ? keys   Q quit
+
+
+a guest at 60x16
+ #!/usr/games   Games  Today  Boards  [Card]  Prizes  You
+
+
+
+
+
+          This week's card: boxes your runs punch.
+
+    Playing as a guest. Press S to sign in and keep your
+                          scores.
+
+
+
+
+
+ Tab pages   ? keys   Q quit
+

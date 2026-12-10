@@ -1,0 +1,172 @@
+ada at 80x24
+
+ #!/usr/games      Games  Today  Boards  Card  Prizes  [You]    wed 9 dec   ada
+
+
+
+ ┌────────────────────────────────────────────────────────────────────────────┐
+ │ ada ★                                                         Tickets: 120 │
+ │                                                           Since 2026-11-29 │
+ │ Plays breakshot (14 matches, 9 won)                                        │
+ │ Plan: Sinks the eight from anywhere                                        │
+ └────────────────────────────────────────────────────────────────────────────┘
+
+   Plan       Sinks the eight from anywhere
+
+   Sign out
+
+
+
+
+   One line other players see. Enter changes it.
+
+
+ ↑↓ walk   Tab pages   ? keys   Q quit
+
+
+ada at 120x40
+
+ #!/usr/games                          Games  Today  Boards  Card  Prizes  [You]                      wed 9 dec   ada ★
+
+
+
+
+
+
+
+
+
+
+
+                     ┌────────────────────────────────────────────────────────────────────────────┐
+                     │ ada ★                                                         Tickets: 120 │
+                     │                                                           Since 2026-11-29 │
+                     │ Plays breakshot (14 matches, 9 won)                                        │
+                     │ Plan: Sinks the eight from anywhere                                        │
+                     └────────────────────────────────────────────────────────────────────────────┘
+
+                       Plan       Sinks the eight from anywhere
+
+                       Sign out
+
+
+
+
+
+
+
+
+
+
+
+
+                       One line other players see. Enter changes it.
+
+
+ ↑↓ walk   Tab pages   ? keys   Q quit
+
+
+ada at 60x16
+ #!/usr/games   Games  Today  Boards  Card  Prizes  [You]
+
+ │                                       Since 2026-11-29 │
+ │ Plays breakshot (14 matches, 9 won)                    │
+ │ Plan: Sinks the eight from anywhere                    │
+ └────────────────────────────────────────────────────────┘
+
+   Plan       Sinks the eight from anywhere
+
+   Sign out
+
+
+   One line other players see. Enter changes it.
+
+
+ ↑↓ walk   Tab pages   ? keys   Q quit
+
+a guest at 80x24
+
+ #!/usr/games      Games  Today  Boards  Card  Prizes  [You]          S sign in
+
+
+
+
+
+ ┌────────────────────────────────────────────────────────────────────────────┐
+ │ Sign in to the arcade, with a code mailed to you.                          │
+ │                                                                            │
+ │ Email:                                                                     │
+ └────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+ Tab pages   ? keys   Q quit
+
+
+a guest at 120x40
+
+ #!/usr/games                          Games  Today  Boards  Card  Prizes  [You]                  wed 9 dec   S sign in
+
+
+
+
+
+
+
+
+
+
+
+
+
+                     ┌────────────────────────────────────────────────────────────────────────────┐
+                     │ Sign in to the arcade, with a code mailed to you.                          │
+                     │                                                                            │
+                     │ Email:                                                                     │
+                     └────────────────────────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Tab pages   ? keys   Q quit
+
+
+a guest at 60x16
+ #!/usr/games   Games  Today  Boards  Card  Prizes  [You]
+
+
+ ┌────────────────────────────────────────────────────────┐
+ │ Sign in to the arcade, with a code mailed to you.      │
+ │                                                        │
+ │ Email:                                                 │
+ └────────────────────────────────────────────────────────┘
+
+
+
+
+
+
+
+ Tab pages   ? keys   Q quit
+

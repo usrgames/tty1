@@ -1,0 +1,172 @@
+ada at 80x24
+
+ #!/usr/games      Games  [Today]  Boards  Card  Prizes  You    wed 9 dec   ada
+
+
+
+
+
+
+
+   breakshot(6)     ○○○      yours 41     place 1     best 41
+
+   putt(6)
+ ┌────────────────────────────────────────────────────────────────────────────┐
+ │ rustwake(6)      ●○○      yours 30     place 3     best 12     Enter  play │
+ └────────────────────────────────────────────────────────────────────────────┘
+   This week's card   2 of 5                               2 in the arcade now
+
+
+
+
+
+
+ ↑↓ walk   Tab pages   ? keys   Q quit
+
+
+ada at 120x40
+
+ #!/usr/games                          Games  [Today]  Boards  Card  Prizes  You                      wed 9 dec   ada ★
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+              breakshot(6)     ○○○          yours 41          place 1         best 41
+
+              putt(6)
+            ┌──────────────────────────────────────────────────────────────────────────────────────────────┐
+            │ rustwake(6)      ●○○          yours 30          place 3         best 12          Enter  play │
+            └──────────────────────────────────────────────────────────────────────────────────────────────┘
+              This week's card   2 of 5                                                 2 in the arcade now
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓ walk   Tab pages   ? keys   Q quit
+
+
+ada at 60x16
+ #!/usr/games   Games  [Today]  Boards  Card  Prizes  You
+
+
+
+
+   breakshot(6)  ○○○  yours 41  place 1  best 41
+
+   putt(6)
+ ┌────────────────────────────────────────────────────────┐
+ │ rustwake(6)   ●○○  yours 30  place 3  best 12          │
+ └────────────────────────────────────────────────────────┘
+   This week's card   2 of 5           2 in the arcade now
+
+
+
+ ↑↓ walk   Enter play   Tab pages   ? keys   Q quit
+
+a guest at 80x24
+
+ #!/usr/games      Games  [Today]  Boards  Card  Prizes  You          S sign in
+
+
+
+
+
+
+
+   breakshot(6)
+
+   putt(6)
+ ┌────────────────────────────────────────────────────────────────────────────┐
+ │ rustwake(6)                                                    Enter  play │
+ └────────────────────────────────────────────────────────────────────────────┘
+   Playing as a guest. Press S to sign in and keep your scores.
+
+
+
+
+
+
+ ↑↓ walk   Tab pages   ? keys   Q quit
+
+
+a guest at 120x40
+
+ #!/usr/games                          Games  [Today]  Boards  Card  Prizes  You                  wed 9 dec   S sign in
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+              breakshot(6)
+
+              putt(6)
+            ┌──────────────────────────────────────────────────────────────────────────────────────────────┐
+            │ rustwake(6)                                                                      Enter  play │
+            └──────────────────────────────────────────────────────────────────────────────────────────────┘
+              Playing as a guest. Press S to sign in and keep your scores.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ ↑↓ walk   Tab pages   ? keys   Q quit
+
+
+a guest at 60x16
+ #!/usr/games   Games  [Today]  Boards  Card  Prizes  You
+
+
+
+   breakshot(6)
+
+   putt(6)
+ ┌────────────────────────────────────────────────────────┐
+ │ rustwake(6)                                            │
+ └────────────────────────────────────────────────────────┘
+   Playing as a guest. Press S to sign in and keep your
+   scores.
+
+
+
+ ↑↓ walk   Enter play   Tab pages   ? keys   Q quit
+

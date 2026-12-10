@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -9,14 +10,18 @@ import (
 	"go/token"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"usr.games/tty1/internal/arcade"
 	"usr.games/tty1/internal/fetch"
+	"usr.games/tty1/internal/words"
 )
 
 // The longest real value of each thing a line of tty1's is made from, by the expression that
@@ -26,7 +31,7 @@ var longest = map[string]string{
 	// games, and what is said of them
 	"name": strings.Repeat("g", 16), "called": strings.Repeat("g", 16), "cmd": strings.Repeat("g", 16),
 	"how":  "run " + strings.Repeat("g", 16),
-	"game": strings.Repeat("g", 16), "p.Game": strings.Repeat("g", 16), "g.Game": strings.Repeat("g", 16),
+	"game": strings.Repeat("g", 16), "p.Game": strings.Repeat("g", 16),
 	"b.Game": strings.Repeat("g", 16), "b.Stamp": "played",
 	// versions: a release's, and tty1's own as go install stamps it
 	"newest": "v10.10.10-rc.10", "floor": "v10.10.10-rc.10", "have": "v10.10.10-rc.10",
@@ -42,25 +47,50 @@ var longest = map[string]string{
 	"unlisted":  "usr.games could not be reached: dial tcp: lookup usr.games: no such host",
 	"said(err)": "No code is waiting for that email, or it ended; ask for a new one.",
 	"status":    "255", // a game's exit status
-	"why":       "tty1 was stopped before the arcade answered, so it", "whether": "the session ended at the arcade too",
-	"look": "If not, it ends by itself after 180 days unused.",
+	"look":      "If not, it ends by itself after 180 days unused.",
 	`a.changed(told, "the session ended at the arcade too", "If not, it ends by itself after 180 days unused.").Error()`: "tty1 was stopped before the arcade answered, so it cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused.",
+	// what tty1 logout says, the longest of its three: the logout tests hold the others word for word
+	"said": "Signed out here. tty1 was stopped before the arcade answered, so it cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused.",
 	// players
-	"s.Handle": strings.Repeat("h", 16), "signed.Handle": strings.Repeat("h", 16), "handle": strings.Repeat("h", 16),
-	"marked(p.Handle, p.Mark)": strings.Repeat("h", 16) + " ★", "p.Title": "corner pocket", "p.Since": "2026-11-29",
-	"*p.Tickets": "99999", "where": "in the lobby", "p.Plan": strings.Repeat("plan ", 16),
-	"g.Matches": "9999", "matches": "matches", "won": ", 9999 won", "g.Won.N": "9999",
+	"s.Handle": strings.Repeat("h", 16), "handle": strings.Repeat("h", 16),
+	"p.Title": "corner pocket", "where": "in the lobby", "p.Plan": strings.Repeat("plan ", 16),
 	// boards and the card
 	"b.Day": "2026-12-09", "wide": "18", "p.Rank": "9999", "p.Score": "99999", "mark": "  you",
-	`card.Week.Format("2 Jan")`: "30 Nov", `card.Until.Format("2 Jan")`: "6 Dec", "len(card.Boxes)": "10",
-	"tickets(card.Pays.N)": "99999 tickets",
 	// the counter
-	"n": "99999", "c.Tickets": "99999", "tickets(c.Tickets)": "99999 tickets", "shows": "★", "price": "1500",
-	"state": "  yours, in use", "head": "FELTS, for breakshot's table", "kind": "title", "what": "The corner pocket title",
-	"tickets(prize.Price)": "99999 tickets", "prize.Price": "99999", "tickets(counter.Tickets)": "99999 tickets",
-	"sentence(tickets(left))": "99999 tickets", "prizeWords(kind, name)": "corner pocket title", "words": "corner pocket",
+	"shows": "★", "price": "1500", "state": "  yours, in use", "kind": "title", "what": "The corner pocket title",
 	"question": "Type " + strings.Repeat("h", 16) + " to go on:",
 	"usage":    usage,
+	// what package words says, given the longest of what it is given
+	"words.SigningAt(a.Relay)":                              words.SigningAt("https://relay.usr.games"),
+	"words.SignedIn(signed.Handle)":                         words.SignedIn(strings.Repeat("h", 16)),
+	"words.Marked(p.Handle, p.Mark)":                        words.Marked(strings.Repeat("h", 16), "★"),
+	"words.Since(p.Since)":                                  words.Since("2026-11-29"),
+	"words.Balance(*p.Tickets)":                             words.Balance(99999),
+	"words.Plays(g.Game, g.Matches, g.Won)":                 words.Plays(strings.Repeat("g", 16), 9999, arcade.Count{N: 9999, Sent: true}),
+	"words.Plan(Clean(p.Plan))":                             words.Plan(strings.Repeat("plan ", 16)),
+	"words.CardHead(card)":                                  words.CardHead(longCard()),
+	"words.Pays(card.Pays.N)":                               words.Pays(99999),
+	"words.Have(c.Tickets)":                                 words.Have(99999),
+	"words.Shelf(kind, p.Game)":                             words.Shelf("felt", ""),
+	"words.NoPrize(kind, name)":                             words.NoPrize("title", strings.Repeat("g", 16)),
+	"words.Owned(kind, name)":                               words.Owned("title", "corner-pocket"),
+	"words.Dear(kind, name, prize.Price, counter.Tickets)":  words.Dear("title", "corner-pocket", 99999, 99998),
+	"words.Costs(kind, name, prize.Price, counter.Tickets)": words.Costs("title", "corner-pocket", 99999, 99999),
+	"words.Short(kind, name, prize.Price)":                  words.Short("title", "corner-pocket", 99999),
+	"words.Repriced(kind, name)":                            words.Repriced("title", "corner-pocket"),
+	"words.Redeemed(kind, name, left)":                      words.Redeemed("title", "corner-pocket", 99999),
+	"words.NotYours(kind, name)":                            words.NotYours("title", "corner-pocket"),
+	"words.Using(kind, name)":                               words.Using("title", "corner-pocket"),
+	"words.Unsure(err, whether)":                            words.Unsure(context.Canceled, "the session ended at the arcade too"),
+}
+
+// longCard is a card with every box punched, of the most boxes a week has.
+func longCard() arcade.Card {
+	boxes := make([]arcade.Box, 10)
+	for i := range boxes {
+		boxes[i].Punched = true
+	}
+	return arcade.Card{Week: time.Date(2026, 11, 30, 0, 0, 0, 0, time.UTC), Until: time.Date(2026, 12, 6, 0, 0, 0, 0, time.UTC), Boxes: boxes}
 }
 
 // The lines not measured, by their file and how their call begins, and why.
@@ -147,7 +177,7 @@ func TestEveryErrorIsASentence(t *testing.T) {
 			t.Errorf("%s: %q starts with neither a capital nor a name", where, text)
 		}
 		// Or end with what another sentence is put in: the end of a sentence that says why.
-		if !strings.HasSuffix(text, ".") && text != "%s cannot say whether %s. %s" {
+		if !strings.HasSuffix(text, ".") {
 			t.Errorf("%s: %q does not end with a full stop", where, text)
 		}
 	})
@@ -171,6 +201,7 @@ func lines(t *testing.T, each func(where, fn string, call *ast.CallExpr, render 
 		printer.Fprint(&b, fset, e)
 		return b.String()
 	}
+	said := wordsSaid(t)
 	var render func(ast.Expr) string
 	render = func(e ast.Expr) string {
 		switch e := e.(type) {
@@ -208,6 +239,9 @@ func lines(t *testing.T, each func(where, fn string, call *ast.CallExpr, render 
 		if v, ok := longest[source(e)]; ok {
 			return v
 		}
+		if v, ok := said[source(e)]; ok {
+			return v
+		}
 		t.Errorf("%s: no longest value for %s: add it to longest", fset.Position(e.Pos()), source(e))
 		return ""
 	}
@@ -237,6 +271,29 @@ func lines(t *testing.T, each func(where, fn string, call *ast.CallExpr, render 
 			return true
 		})
 	}
+}
+
+// wordsSaid returns each sentence package words holds as a constant, by how this package names it.
+func wordsSaid(t *testing.T) map[string]string {
+	t.Helper()
+	file, err := parser.ParseFile(token.NewFileSet(), filepath.Join("..", "words", "words.go"), nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	said := map[string]string{}
+	for _, decl := range file.Decls {
+		if g, ok := decl.(*ast.GenDecl); ok && g.Tok == token.CONST {
+			for _, spec := range g.Specs {
+				v := spec.(*ast.ValueSpec)
+				for i, name := range v.Names {
+					if lit, ok := v.Values[i].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+						said["words."+name.Name], _ = strconv.Unquote(lit.Value)
+					}
+				}
+			}
+		}
+	}
+	return said
 }
 
 func TestFitBreaksAfterASentenceThenBetweenWords(t *testing.T) {

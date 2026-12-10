@@ -24,7 +24,9 @@ import (
 
 	"glonk.dev/engine"
 
+	"usr.games/tty1/internal/arcade"
 	"usr.games/tty1/internal/floor"
+	"usr.games/tty1/internal/words"
 )
 
 var update = flag.Bool("update", false, "write the floor's frames in testdata anew")
@@ -73,10 +75,19 @@ type walk struct {
 
 var noon = time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
 
+// floor is the floor as tty1 opens it at the arcade's own relay, which the fake's address stands
+// in for: a sign-in names no other.
 func (w *world) floor(cols, rows int) *walk {
 	w.t.Helper()
 	w.app.Now = func() time.Time { return noon }
-	f := floor.New(&asked{a: w.app}, floor.Config{Dir: w.app.Shelf.Dir(), Now: w.app.Now, Colours: floor.True})
+	c := w.app.floorConfig(floor.True)
+	c.Elsewhere = ""
+	return w.floorWith(cols, rows, c)
+}
+
+func (w *world) floorWith(cols, rows int, c floor.Config) *walk {
+	w.t.Helper()
+	f := floor.New(&asked{a: w.app}, c)
 	w.t.Cleanup(f.Close)
 	fb, err := engine.NewFrameBuffer(cols, rows)
 	if err != nil {
@@ -149,7 +160,16 @@ func TestTheFloorAtThreeSizes(t *testing.T) {
 					return false
 				}
 			}
-			return strings.Contains(s, "best 12") && strings.Contains(s, "●○○") && strings.Contains(s, "ada ★")
+			// The mark gives way to the tabs under 120 columns, and the handle under 80.
+			me := "ada ★"
+			switch {
+			case size[0] < 80:
+				me = ""
+			case size[0] < 120:
+				me = "ada\n"
+			}
+			return strings.Contains(s, "best 12") && strings.Contains(s, "●○○") && strings.Contains(s, me) &&
+				(size[0] < 80 || strings.Contains(s, "▀"))
 		})
 		file := filepath.Join("testdata", fmt.Sprintf("floor-%dx%d.txt", size[0], size[1]))
 		if *update {
@@ -505,5 +525,162 @@ func TestTheStudiosOwnProgramsAreNoGamesOnTheFloor(t *testing.T) {
 		if _, ok := w.app.Shelf.Version(name); ok || releases != 0 {
 			t.Errorf("Bring %s: wanted nothing asked or brought home, got %d requests", name, releases)
 		}
+	}
+}
+
+// pageDay readies a fake arcade's day for the floor's pages: boards, stamps, a card, a counter, a
+// plan and players in, of the three games onTheFloor lists.
+func pageDay(f *fakeArcade) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.marks["player@example.com"] = "★"
+	f.plans["player@example.com"] = "Sinks the eight from anywhere"
+	f.balance["player@example.com"] = 120
+	f.played = []map[string]any{{"game": "breakshot", "matches": 14, "won": 9}}
+	f.present = []map[string]string{{"handle": "ana", "game": "breakshot", "where": "lobby"}, {"handle": "ada", "game": "putt", "where": "playing"}}
+	f.boards["rustwake"] = map[string]any{"day": "2026-12-09", "board": []any{map[string]any{"rank": 1, "handle": "ana", "score": 12}}, "you": map[string]any{"rank": 3, "handle": "ada", "score": 30}}
+	f.boards["breakshot"] = map[string]any{"day": "2026-12-09", "board": []any{map[string]any{"rank": 1, "handle": "ada", "score": 41}, map[string]any{"rank": 2, "handle": "ana", "score": 39}}, "you": map[string]any{"rank": 1, "handle": "ada", "score": 41}}
+	f.stamps = map[string]any{"has": map[string]any{"rustwake": []string{"played", "par", "ace"}, "breakshot": []string{"played", "par", "ace"}, "putt": []string{"played"}}, "yours": []any{map[string]string{"game": "rustwake", "stamp": "played", "day": "2026-12-09"}}}
+	f.card = map[string]any{"week": "2026-12-07", "until": "2026-12-13", "pays": 0, "boxes": []any{
+		box("rustwake", "played", true), box("rustwake", "par", false), box("breakshot", "played", true), box("breakshot", "par", false), box("putt", "played", false)}}
+}
+
+// pageShown is what each page shows once its answers are in, signed in and as a guest.
+var pageShown = map[string][2]string{
+	"today":  {"in the arcade now", "Playing as a guest."},
+	"boards": {"ana", "Playing as a guest."},
+	"card":   {"par", "Playing as a guest."},
+	"prizes": {"You have 120 tickets.", "Playing as a guest."},
+	"you":    {"Sign out", "Email:"},
+}
+
+// Every page but Games, as a signed-in player and as a guest sees it, at 80 by 24, 120 by 40 and
+// 60 by 16, held as text in testdata: run with -update to write them anew, and read what changed.
+func TestEveryPageAtThreeSizes(t *testing.T) {
+	pages := []string{"today", "boards", "card", "prizes", "you"}
+	got := map[string]*strings.Builder{}
+	for _, p := range pages {
+		got[p] = &strings.Builder{}
+	}
+	for _, who := range []string{"ada", "a guest"} {
+		for _, size := range [][2]int{{80, 24}, {120, 40}, {60, 16}} {
+			var w *world
+			var f *fakeArcade
+			if who == "ada" {
+				w, f = signedInAs(t, "ada")
+			} else {
+				w, f = signingIn(t)
+			}
+			onTheFloor(t, w)
+			pageDay(f)
+			wk := w.floor(size[0], size[1])
+			wk.listed(w, 3)
+			for i, p := range pages {
+				wk.press(engine.Key('2' + i))
+				want := pageShown[p][0]
+				if who != "ada" {
+					want = pageShown[p][1]
+				}
+				screen := wk.until(p, func(s string) bool {
+					// Boards draws pictures beside the boards when there is room for them.
+					return strings.Contains(s, want) && (p != "boards" || who != "ada" || size[0] < 80 || strings.Contains(s, "▀"))
+				})
+				fmt.Fprintf(got[p], "%s at %dx%d\n%s\n\n", who, size[0], size[1], screen)
+			}
+		}
+	}
+	for _, p := range pages {
+		file := filepath.Join("testdata", "page-"+p+".txt")
+		if *update {
+			if err := os.WriteFile(file, []byte(got[p].String()), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got[p].String() != string(want) {
+			t.Errorf("%s:\n%s\nwant\n%s", p, got[p], want)
+		}
+	}
+}
+
+// A guest signs in on the floor as tty1 login signs in: the same questions at the relay tty1 is
+// pointed at, said so, and the session kept in the same file, mode and shape. Signing out on You
+// is tty1 logout's, and the next sign-in of an account asks no handle.
+func TestTheFloorSignsInAsLoginDoes(t *testing.T) {
+	w, f := signingIn(t)
+	onTheFloor(t, w)
+	w.app.Now = func() time.Time { return noon }
+	wk := w.floorWith(80, 24, w.app.floorConfig(floor.True)) // as TTY1_RELAY points tty1 at the fake
+	wk.listed(w, 3)
+	wk.press('S')
+	if screen := wk.fb.String(); !strings.Contains(screen, words.SigningAt(f.srv.URL)) {
+		t.Errorf("wanted the relay named, as tty1 login names it, got\n%s", screen)
+	}
+	wk.kb.Type("player@example.com\n")
+	wk.until("the code", func(s string) bool { return strings.Contains(s, words.CodeSent) })
+	wk.kb.Type("123456\n")
+	wk.until("the handle", func(s string) bool { return strings.Contains(s, words.PickHandle) })
+	wk.kb.Type("ada\n")
+	wk.until("signed in", func(s string) bool { return strings.Contains(s, words.SignedIn("ada")) })
+	s, ok := w.session()
+	if !ok || s.Handle != "ada" || s.Relay != f.srv.URL || f.tokens[s.Token] != "player@example.com" {
+		t.Fatalf("the session kept = %+v %v", s, ok)
+	}
+	data, _ := os.ReadFile(w.app.Shelf.Session())
+	if strings.Contains(string(data), "example.com") {
+		t.Errorf("the session file holds the email: %s", data)
+	}
+	if info, _ := os.Stat(w.app.Shelf.Session()); info.Mode().Perm() != 0o600 {
+		t.Errorf("the session file's mode = %v, want 0600", info.Mode().Perm())
+	}
+	if status, out, _ := w.run("whoami"); status != 0 || out != "ada\n" {
+		t.Errorf("whoami = %d %q, want ada", status, out)
+	}
+
+	wk.press('6')
+	wk.until("the profile", func(s string) bool { return strings.Contains(s, "Sign out") })
+	wk.press(engine.KeyDown)
+	wk.press(engine.KeyEnter)
+	wk.until("signed out", func(s string) bool { return strings.Contains(s, "Signed out.") })
+	if _, ok := w.session(); ok || len(f.tokens) != 0 {
+		t.Errorf("wanted the session ended here and at the arcade, got %v", f.tokens)
+	}
+	wk.press('S')
+	wk.kb.Type("player@example.com\n")
+	wk.until("the code", func(s string) bool { return strings.Contains(s, words.CodeSent) })
+	wk.kb.Type("123456\n")
+	wk.until("signed in", func(s string) bool { return strings.Contains(s, words.SignedIn("ada")) })
+	if s, ok := w.session(); !ok || s.Handle != "ada" {
+		t.Errorf("wanted ada signed in again with no handle asked, got %+v", s)
+	}
+}
+
+// What the floor is told of a call is what tty1 prints: the arcade's refusal as tty1's sentence
+// with its kind kept, no answer as it is, and an ended session forgotten here, as every command
+// forgets it.
+func TestTheFloorIsToldWhatTty1Prints(t *testing.T) {
+	w, f := signedInAs(t, "ada")
+	s := &asked{a: w.app}
+	if _, ok := s.Player(); !ok {
+		t.Fatal("wanted ada signed in")
+	}
+	ctx := context.Background()
+	err := s.SetPlan(ctx, "see www.example.com")
+	if want := "A plan is one line of 80 characters at most, plain text, with no links or addresses."; arcade.Kind(err) != "plan" || err.Error() != want {
+		t.Errorf("a refusal = %v (%s), want %q", err, arcade.Kind(err), want)
+	}
+	f.set(func() { f.broken = true })
+	if err := s.SetPlan(ctx, "breaks"); !errors.Is(err, arcade.ErrNotAnswering) && !errors.Is(err, arcade.ErrUnreachable) {
+		t.Errorf("no answer = %v, want it kept as no answer", err)
+	}
+	f.set(func() { f.broken = false; clear(f.tokens) })
+	if err := s.SetPlan(ctx, "ended"); arcade.Kind(err) != "session" {
+		t.Errorf("an ended session = %v", err)
+	}
+	if _, ok := w.session(); ok {
+		t.Error("wanted the ended session forgotten here")
 	}
 }
