@@ -549,20 +549,31 @@ func TestAnEndedSessionShowsAGuestsFloor(t *testing.T) {
 func TestSigningOutInAGameLeavesAGuestsFloor(t *testing.T) {
 	h := &house{list: three(), handle: "ada", mark: "★", boards: map[string]arcade.Board{
 		"breakshot": {Day: "2026-12-09", Board: []arcade.Placing{{Rank: 1, Handle: "ana", Score: 12}}},
-	}}
+	}, stamps: stampsOf(t, `{"has": {"breakshot": ["played"]}, "yours": [{"game": "breakshot", "stamp": "played"}]}`)}
 	tr := open(t, h, t.TempDir(), 80, 24, True)
-	tr.until("the player's floor", func(s string) bool { return strings.Contains(s, "best 12") && strings.Contains(s, "ada ★") })
+	tr.until("the player's floor", func(s string) bool {
+		return strings.Contains(s, "best 12") && strings.Contains(s, "ada ★") && strings.Contains(s, "●")
+	})
 	h.handle = ""
 	tr.f.Back("breakshot", nil)
 	tr.frame()
 	if screen := tr.fb.String(); strings.Contains(screen, "ada") || strings.Contains(screen, "★") || strings.Contains(screen, "best") {
 		t.Errorf("wanted a guest's floor after signing out, got\n%s", screen)
 	}
-	// Signed in again in a later game, as anyone, the boards are asked again for them.
-	asked := h.times("scores breakshot")
+	// Signed in again in a later game, as anyone, the boards and stamps are asked again for them,
+	// and the last player's stamps are not shown as theirs.
+	asked, stamps := h.times("scores breakshot"), h.times("stamps")
+	h.mu.Lock()
+	h.noStamps = true
+	h.mu.Unlock()
 	h.handle = "ana"
 	tr.f.Back("breakshot", nil)
-	tr.until("the boards again", func(string) bool { return h.times("scores breakshot") > asked })
+	screen := tr.until("the boards and stamps again", func(string) bool {
+		return h.times("scores breakshot") > asked && h.times("stamps") > stamps
+	})
+	if strings.Contains(screen, "●") {
+		t.Errorf("wanted none of ada's stamps on ana's floor, got\n%s", screen)
+	}
 }
 
 // Without the network the games home still show and play, and the floor says the arcade did
@@ -758,6 +769,8 @@ func TestOnlyThePicturesDrawnAreHeld(t *testing.T) {
 	if h.count("picture") != 40 {
 		t.Errorf("wanted each picture fetched once, kept and read again, got %d fetches", h.count("picture"))
 	}
+
+	tr.until("game0's picture again", func(string) bool { return tr.f.tiles[0].pic != nil })
 
 	// Pictures are not drawn in words, and none is held there.
 	tr.f.Resize(79, 24)
