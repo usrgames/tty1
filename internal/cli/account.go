@@ -122,7 +122,7 @@ func (a *App) login(ctx context.Context) error {
 	if err := c.Login(ctx, email); err != nil {
 		return a.changed(err, "a code was sent", "tty1 login asks for a new one.")
 	}
-	fmt.Fprintf(a.Out, "A code is on its way to %s. It is good for 10 minutes.\n", Clean(email))
+	fmt.Fprintln(a.Out, "A code is on its way to you. It is good for 10 minutes.")
 
 	var signed arcade.Signed
 	for {
@@ -133,7 +133,7 @@ func (a *App) login(ctx context.Context) error {
 		signed, err = c.Code(ctx, email, code)
 		switch arcade.Kind(err) {
 		case "wrong-code", "code":
-			fmt.Fprintln(a.Err, said(err))
+			fmt.Fprintln(a.Err, fit(said(err)))
 			continue
 		case "no-code":
 			return fmt.Errorf("%s tty1 login asks for one.", said(err))
@@ -147,7 +147,8 @@ func (a *App) login(ctx context.Context) error {
 
 	if signed.Ticket != "" {
 		ticket := signed.Ticket
-		fmt.Fprintln(a.Out, "Pick a handle, the name other players see: 3 to 16 lowercase letters and digits.")
+		fmt.Fprintln(a.Out, "Pick a handle, the name other players see.")
+		fmt.Fprintln(a.Out, "3 to 16 lowercase letters and digits.")
 		for {
 			handle, err := a.ask(ctx, "Handle:")
 			if err != nil {
@@ -160,7 +161,7 @@ func (a *App) login(ctx context.Context) error {
 			signed, err = c.Create(ctx, ticket, handle)
 			switch arcade.Kind(err) {
 			case "taken", "handle":
-				fmt.Fprintln(a.Err, said(err))
+				fmt.Fprintln(a.Err, fit(said(err)))
 				continue
 			case "no-ticket":
 				return fmt.Errorf("%s tty1 login starts again.", said(err))
@@ -175,7 +176,7 @@ func (a *App) login(ctx context.Context) error {
 	if err := arcade.Save(a.Shelf.Session(), arcade.Session{Relay: a.Relay, Handle: signed.Handle, Token: signed.Token}); err != nil {
 		// A session nothing here remembers could never be ended from here: it is ended now.
 		c.Logout(ctx, signed.Token)
-		return fmt.Errorf("The session could not be kept, so tty1 signed out again: %w", err)
+		return fmt.Errorf("The session could not be kept, so tty1 signed out again: %w.", err)
 	}
 	fmt.Fprintf(a.Out, "Signed in as %s.\n", signed.Handle)
 	return nil
@@ -308,7 +309,7 @@ func (a *App) profile(ctx context.Context, handle string) error {
 		fmt.Fprintf(a.Out, "Plays %s (%d %s%s)\n", g.Game, g.Matches, matches, won)
 	}
 	if p.Plan != "" {
-		fmt.Fprintln(a.Out, "Plan:", Clean(p.Plan))
+		fmt.Fprintln(a.Out, fit("Plan: "+Clean(p.Plan)))
 	}
 	return nil
 }
@@ -425,7 +426,7 @@ func (a *App) plan(ctx context.Context, text []string) error {
 		if p.Plan == "" {
 			fmt.Fprintln(a.Out, `You have no plan. tty1 plan "..." sets one.`)
 		} else {
-			fmt.Fprintln(a.Out, Clean(p.Plan))
+			fmt.Fprintln(a.Out, fit(Clean(p.Plan)))
 		}
 		return nil
 	}
@@ -464,10 +465,11 @@ func (a *App) logout(ctx context.Context) error {
 	case told == nil || arcade.Kind(told) == "session":
 		fmt.Fprintln(a.Out, "Signed out.")
 	case arcade.Kind(told) != "":
-		fmt.Fprintln(a.Out, "Signed out here; the arcade could not be told, so the session ends by itself after 180 days unused.")
+		fmt.Fprintln(a.Out, "Signed out here; the arcade could not be told,")
+		fmt.Fprintln(a.Out, "so the session ends by itself after 180 days unused.")
 	default:
 		// With the session forgotten here, no command can ask the arcade about it any more.
-		fmt.Fprintln(a.Out, "Signed out here.", a.changed(told, "the session ended at the arcade too", "If not, it ends by itself after 180 days unused."))
+		fmt.Fprintln(a.Out, fit("Signed out here. "+a.changed(told, "the session ended at the arcade too", "If not, it ends by itself after 180 days unused.").Error()))
 	}
 	return nil
 }
@@ -538,7 +540,7 @@ func (a *App) changed(err error, whether, look string) error {
 func (a *App) playing(ctx context.Context, game string) (token, relay, uses string) {
 	s, ok, err := a.signedIn()
 	if err != nil {
-		fmt.Fprintln(a.Err, Clean(err.Error()))
+		fmt.Fprintln(a.Err, printed(err))
 		return "", "", ""
 	}
 	if !ok {
@@ -551,7 +553,7 @@ func (a *App) playing(ctx context.Context, game string) (token, relay, uses stri
 	switch {
 	case arcade.Kind(err) == "session":
 		if err := arcade.Remove(a.Shelf.Session()); err != nil {
-			fmt.Fprintln(a.Err, Clean(err.Error()))
+			fmt.Fprintln(a.Err, printed(err))
 		}
 		fmt.Fprintf(a.Err, "Your session ended, so %s plays as a guest. tty1 login signs you in again.\n", game)
 		return "", "", ""
@@ -652,7 +654,8 @@ func (a *App) prizes(ctx context.Context) error {
 		fmt.Fprintln(a.Out, "The counter is empty for now.")
 		return nil
 	}
-	fmt.Fprintln(a.Out, "\nTo trade tickets for a prize: tty1 redeem mark dot. To use one of yours: tty1 use mark dot.")
+	fmt.Fprintln(a.Out, "\nTo trade tickets for a prize: tty1 redeem mark dot.")
+	fmt.Fprintln(a.Out, "To use one of yours: tty1 use mark dot.")
 	return nil
 }
 
@@ -727,7 +730,7 @@ func (a *App) use(ctx context.Context, kind, name string) error {
 	err = a.client(s.Relay).Use(ctx, s.Token, kind, name)
 	switch arcade.Kind(err) {
 	case "not-yours":
-		return fmt.Errorf("The %s is not yours yet. To trade tickets for it: tty1 redeem %s %s", prizeWords(kind, name), kind, name)
+		return fmt.Errorf("The %s is not yours yet. To trade tickets for it: tty1 redeem %s %s.", prizeWords(kind, name), kind, name)
 	case "no-prize":
 		return fmt.Errorf("The counter has no %s named %s. tty1 prizes lists them.", kind, name)
 	}

@@ -29,6 +29,11 @@ const withRows = `{"schema": 1,
 		{"name": "round", "program": "merryround", "players": "1p", "blurb": "Three small games a day, the same for everyone, and one score to share."},
 		{"name": "ringroll", "program": "merryround", "players": "2p", "blurb": "Nine balls up a lane into the rings."}]}`
 
+// withPutt is a list with one game of a program's: putt, which merryround holds.
+const withPutt = `{"schema": 1,
+	"games": [{"name": "merryround", "players": "1p", "blurb": "Small games."}],
+	"rows": [{"name": "putt", "program": "merryround", "players": "1p", "blurb": "Minigolf, nine holes."}]}`
+
 // merryround publishes a release of merryround, a program of several games, with its manual
 // page: its program says its version and what it was handed.
 func merryround(t *testing.T, w *world, version string) {
@@ -64,15 +69,17 @@ func (f *fakeArcade) asked(prefix string) []string {
 	return found
 }
 
-// A list without rows is every list a site gave before them: ls prints it as it always has, and
-// signed in it asks the arcade nothing.
-func TestAListWithoutRowsPrintsAsToday(t *testing.T) {
+// A list without rows is every list a site gave before them: ls prints a line for each program,
+// and signed in it asks the arcade nothing.
+func TestAListWithoutRowsPrintsALineEachProgram(t *testing.T) {
 	w, f := signedInAs(t, "kyro")
 	w.publish("rustwake", "v0.1.0", rel{})
 	if status, _, errs := w.run("install", "rustwake"); status != 0 {
 		t.Fatal(errs)
 	}
-	const today = "breakshot(6)  1p  no release yet  A game called breakshot.\nrustwake(6)   1p  v0.1.0          A game called rustwake.\n"
+	const today = "GAME          PLAYERS  HOME            ABOUT\n" +
+		"breakshot(6)  1p       no release yet  A game called breakshot.\n" +
+		"rustwake(6)   1p       yes             A game called rustwake.\n"
 	if status, out, errs := w.run("ls"); status != 0 || out != today || errs != "" {
 		t.Errorf("ls signed in = %d\n%q\nwant\n%q\n%s", status, out, today, errs)
 	}
@@ -101,10 +108,13 @@ func TestRowsArePrintedInTheirOrderAndEachProgramAskedAboutOnce(t *testing.T) {
 	defer count.Close()
 	w.app.Net.Releases = count.URL
 
-	want := "rustwake(6)   1p      not installed, v0.3.1 is out  Clear the plant.\n" +
-		"breakshot(6)  2p net  no release yet                Eight-ball pool, alone or online.\n" +
-		"round(6)      1p      v0.1.0                        Three small games a day, the same for everyone, and one score to share.\n" +
-		"ringroll(6)   2p      v0.1.0                        Nine balls up a lane into the rings.\n"
+	// A game of a program's says what the program's release does, and names neither the
+	// program nor its version, which every row of it would repeat.
+	want := "GAME          PLAYERS  HOME            ABOUT\n" +
+		"rustwake(6)   1p       no              Clear the plant.\n" +
+		"breakshot(6)  2p net   no release yet  Eight-ball pool, alone or online.\n" +
+		"round(6)      1p       yes             Three small games a day, the same for everyone, and one score to share.\n" +
+		"ringroll(6)   2p       yes             Nine balls up a lane into the rings.\n"
 	if status, out, errs := w.run("ls"); status != 0 || out != want || errs != "" {
 		t.Errorf("ls with rows, signed out = %d\n%q\nwant\n%q\n%s", status, out, want, errs)
 	}
@@ -134,10 +144,11 @@ func TestSignedInEachRowSaysHowTodayGoes(t *testing.T) {
 	}
 	f.mu.Unlock()
 
-	want := "rustwake(6)   1p      not installed, v0.3.1 is out                            Clear the plant.\n" +
-		"breakshot(6)  2p net  no release yet                best 12   yours 30   ○○○  Eight-ball pool, alone or online.\n" +
-		"round(6)      1p      v0.1.0                        best 95   yours 70   ●●○  Three small games a day, the same for everyone, and one score to share.\n" +
-		"ringroll(6)   2p      v0.1.0                        best 310  yours 240  ●    Nine balls up a lane into the rings.\n"
+	want := "GAME          PLAYERS  HOME            BEST  YOURS  STAMPS  ABOUT\n" +
+		"rustwake(6)   1p       no                                   Clear the plant.\n" +
+		"breakshot(6)  2p net   no release yet  12    30     ○○○     Eight-ball pool, alone or online.\n" +
+		"round(6)      1p       yes             95    70     ●●○     Three small games a day, the same for everyone, and one score to share.\n" +
+		"ringroll(6)   2p       yes             310   240    ●       Nine balls up a lane into the rings.\n"
 	if status, out, errs := w.run("ls"); status != 0 || out != want || errs != "" {
 		t.Errorf("ls signed in = %d\n%s\nwant\n%s\n%s", status, out, want, errs)
 	}
@@ -180,7 +191,7 @@ func TestAnArcadeWithoutStampsShowsNoMarksAndNoError(t *testing.T) {
 		f.stamps, f.around = tt.stamps, tt.around
 		f.mu.Unlock()
 		status, out, errs := w.run("ls")
-		if status != 0 || errs != "" || strings.ContainsAny(out, "●○") || !strings.Contains(out, "round(6)      1p      v0.1.0                        best 95  Three small games") {
+		if status != 0 || errs != "" || strings.ContainsAny(out, "●○") || !strings.Contains(out, "round(6)      1p       yes             95    Three small games") {
 			t.Errorf("%s: ls = %d\n%s%s\nwant round's best and no marks or error", tt.what, status, out, errs)
 		}
 	}
@@ -229,11 +240,11 @@ func TestARowTty1CannotUseIsLeftOutSayingWhich(t *testing.T) {
 	status, out, errs := w.run("ls")
 	want := "The list of games has a row tty1 cannot use, \"ringroll\", so it is left out.\n" +
 		"The list of games has a row tty1 cannot use, \"x\\x1b[2J\\u202e\", so it is left out.\n"
-	if status != 0 || out != "round(6)  1p  not installed, v0.1.0 is out  Three a day.\n" || errs != want || len(acted(out+errs)) != 0 {
+	if status != 0 || out != "GAME      PLAYERS  HOME  ABOUT\nround(6)  1p       no    Three a day.\n" || unfit(errs) != unfit(want) || len(acted(out+errs)) != 0 {
 		t.Errorf("ls = %d\n%q\n%q\nwant round alone, and\n%q", status, out, errs, want)
 	}
 	// A row left out leads nowhere: ringroll is asked for as a program of its own, which has no release.
-	if status, _, errs := w.run("install", "ringroll"); status != 1 || errs != "ringroll has no release yet, so there is nothing to bring home\n" {
+	if status, _, errs := w.run("install", "ringroll"); status != 1 || errs != "ringroll has no release yet, so there is nothing to bring home.\n" {
 		t.Errorf("install ringroll = %d %q", status, errs)
 	}
 	if _, installed := w.app.Shelf.Version("merryround"); installed {
@@ -247,7 +258,7 @@ func TestAGameOfAProgramStartsItWithNoNetwork(t *testing.T) {
 	w := newWorld(t)
 	w.files["/etc/games.json"] = []byte(withRows)
 	merryround(t, w, "v0.1.0")
-	if status, out, errs := w.run("install", "ringroll"); status != 0 || out != "merryround v0.1.0 is home. Start it with: tty1 run ringroll\n" || errs != "" {
+	if status, out, errs := w.run("install", "ringroll"); status != 0 || out != "Bringing ringroll home...\nringroll is home. Start it with: tty1 ringroll\n" || errs != "" {
 		t.Fatalf("install ringroll = %d %q %q", status, out, errs)
 	}
 	if rows, _ := os.ReadFile(filepath.Join(w.app.Shelf.Dir(), "games", "merryround", "rows.json")); string(rows) != `["round","ringroll"]` {
@@ -291,10 +302,11 @@ func TestAGameOfAProgramStartsItWithNoNetwork(t *testing.T) {
 	if want := []string{"merryround", "merryround", "merryround", "merryround", "man"}; !slices.Equal(named, want) {
 		t.Errorf("the programs were named %q, want %q", named, want)
 	}
-	for _, args := range [][]string{{"run", "breakshot"}, {"man", "breakshot"}} {
-		if status, _, errs := w.run(args...); status != 1 || !strings.Contains(errs, "breakshot is not installed") {
-			t.Errorf("%v = %d %q, want breakshot not installed", args, status, errs)
-		}
+	if status, _, errs := w.run("man", "breakshot"); status != 1 || !strings.Contains(errs, "breakshot is not installed") {
+		t.Errorf("man breakshot = %d %q, want breakshot not installed", status, errs)
+	}
+	if status, _, errs := w.run("run", "breakshot"); status != 1 || !strings.HasPrefix(unfit(errs), "The list of games could not be read, so breakshot was not brought home: ") {
+		t.Errorf("run breakshot = %d %q, want it not brought home with no list", status, errs)
 	}
 }
 
@@ -307,10 +319,15 @@ func TestRowsAreKeptBesideTheirProgram(t *testing.T) {
 	merryround(t, w, "v0.1.0")
 	w.run("install", "merryround")
 	w.files["/etc/games.json"] = []byte(withRows)
-	if status, _, errs := w.run("run", "ringroll"); status != 1 || errs != "ringroll is not installed. Bring it home with: tty1 install ringroll\n" {
-		t.Errorf("run ringroll with no rows kept = %d %q", status, errs)
+	// Started by a name the list gives, its program already home: nothing is downloaded, and the
+	// rows are noted on the way.
+	if status, out, errs := w.run("run", "ringroll"); status != 0 || out != "merryround v0.1.0 ringroll\n" || errs != "" {
+		t.Errorf("run ringroll with no rows kept = %d %q %q", status, out, errs)
 	}
-	if status, out, errs := w.run("install", "ringroll"); status != 0 || out != "merryround v0.1.0 is already here.\n" {
+	if rows, _ := os.ReadFile(filepath.Join(w.app.Shelf.Dir(), "games", "merryround", "rows.json")); string(rows) != `["round","ringroll"]` {
+		t.Errorf("the rows kept beside merryround = %s", rows)
+	}
+	if status, out, errs := w.run("install", "ringroll"); status != 0 || out != "ringroll v0.1.0 is already here.\n" {
 		t.Errorf("install ringroll = %d %q %q", status, out, errs)
 	}
 	if _, out, _ := w.run("run", "ringroll"); out != "merryround v0.1.0 ringroll\n" {
@@ -319,7 +336,7 @@ func TestRowsAreKeptBesideTheirProgram(t *testing.T) {
 
 	merryround(t, w, "v0.2.0")
 	delete(w.files, "/etc/games.json")
-	if status, out, errs := w.run("update", "ringroll"); status != 0 || out != "merryround is now v0.2.0, up from v0.1.0.\n" || !strings.Contains(errs, "could not read the list of games") {
+	if status, out, errs := w.run("update", "ringroll"); status != 0 || out != "Bringing ringroll home...\nringroll is now v0.2.0, up from v0.1.0.\n" || !strings.Contains(errs, "could not read the list of games") {
 		t.Errorf("update ringroll with no list = %d %q %q", status, out, errs)
 	}
 	if _, out, _ := w.run("run", "ringroll"); out != "merryround v0.2.0 ringroll\n" {

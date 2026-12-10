@@ -42,7 +42,7 @@ func (f *fakeArcade) spends() []string {
 	return calls
 }
 
-const hint = "\nTo trade tickets for a prize: tty1 redeem mark dot. To use one of yours: tty1 use mark dot.\n"
+const hint = "\nTo trade tickets for a prize: tty1 redeem mark dot.\nTo use one of yours: tty1 use mark dot.\n"
 
 func TestPrizesShowsTheCounterAndWhatIsYours(t *testing.T) {
 	w, f := rich(t, 412)
@@ -186,7 +186,7 @@ func TestRedeemSpendsNothingWithoutAYes(t *testing.T) {
 	// the prize was redeemed from elsewhere.
 	f.set(func() { f.short = true })
 	w.answers("yes")
-	if status, _, errs := w.run("redeem", "mark", "dot"); status != 1 || errs != "The dot mark costs 20 tickets, and you no longer have them. Nothing was redeemed.\n" {
+	if status, _, errs := w.run("redeem", "mark", "dot"); status != 1 || unfit(errs) != "The dot mark costs 20 tickets, and you no longer have them. Nothing was redeemed. " {
 		t.Errorf("a redeem the arcade found short = %d %q", status, errs)
 	}
 	f.set(func() { f.short, f.stale, f.balance[me] = false, true, 500 })
@@ -254,7 +254,7 @@ func TestAfterTheYesNoAnswerIsNotNothingDone(t *testing.T) {
 		w.err.Reset()
 		status := w.app.Run(ctx, []string{"redeem", "felt", "blue"})
 		stop()
-		if errs := w.err.String(); status != 1 || errs != c.errs {
+		if errs := w.err.String(); status != 1 || unfit(errs) != unfit(c.errs) {
 			t.Errorf("%s: redeem = %d %q, want 1 %q", c.what, status, errs, c.errs)
 		}
 		f.set(func() {
@@ -302,7 +302,7 @@ func TestRedeemTakesThePriceItShowedOrNothing(t *testing.T) {
 	w.answers("yes")
 	asked := "The dot mark costs 20 of your 412 tickets.\nA prize cannot be traded back.\nType yes to go on: "
 	said := "The dot mark costs a different number of tickets now, so nothing was redeemed. tty1 prizes shows what it costs.\n"
-	if status, out, errs := w.run("redeem", "mark", "dot"); status != 1 || out != asked || errs != said {
+	if status, out, errs := w.run("redeem", "mark", "dot"); status != 1 || out != asked || unfit(errs) != unfit(said) {
 		t.Errorf("redeem of a prize whose price changed after the question = %d %q %q, want 1 %q %q", status, out, errs, asked, said)
 	}
 	if got := f.spends(); !slices.Equal(got, []string{"POST /v2/prizes/mark/dot"}) {
@@ -328,8 +328,8 @@ func TestUseSaysWhatItChanged(t *testing.T) {
 		{[]string{"title", "night", "owl"}, 0, "Your profile shows the title night owl now.\n"},
 		{[]string{"title", "night-owl"}, 0, "Your profile shows the title night owl now.\n"},
 		{[]string{"cue", "maple"}, 0, "Your cue is maple from your next game.\n"},
-		{[]string{"cue", "ebony"}, 1, "The ebony cue is not yours yet. To trade tickets for it: tty1 redeem cue ebony\n"},
-		{[]string{"mark", "spade"}, 1, "The spade mark is not yours yet. To trade tickets for it: tty1 redeem mark spade\n"},
+		{[]string{"cue", "ebony"}, 1, "The ebony cue is not yours yet.\nTo trade tickets for it: tty1 redeem cue ebony.\n"},
+		{[]string{"mark", "spade"}, 1, "The spade mark is not yours yet.\nTo trade tickets for it: tty1 redeem mark spade.\n"},
 		{[]string{"hat", "top"}, 1, "The counter has no hat named top. tty1 prizes lists them.\n"},
 		{[]string{"felt", "plaid"}, 1, "The counter has no felt named plaid. tty1 prizes lists them.\n"},
 	} {

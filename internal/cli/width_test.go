@@ -1,0 +1,266 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/printer"
+	"go/token"
+	"os"
+	"strconv"
+	"strings"
+	"testing"
+	"unicode"
+	"unicode/utf8"
+)
+
+// The longest real value of each thing a line of tty1's is made from, by the expression that
+// gives it in the code. A game's and a handle's name are as long as a name may be: 16 letters. A
+// new expression in a line has to be added here, so that no line goes unmeasured.
+var longest = map[string]string{
+	// games, and what is said of them
+	"name": strings.Repeat("g", 16), "called": strings.Repeat("g", 16), "cmd": strings.Repeat("g", 16),
+	"game": strings.Repeat("g", 16), "p.Game": strings.Repeat("g", 16), "g.Game": strings.Repeat("g", 16),
+	"b.Game": strings.Repeat("g", 16), "b.Stamp": "played",
+	// versions: a release's, and tty1's own as go install stamps it
+	"newest": "v10.10.10-rc.10", "floor": "v10.10.10-rc.10", "have": "v10.10.10-rc.10",
+	"current": "v10.10.10-rc.10", "m.Version": "v10.10.10-rc.10",
+	"a.Version": "v0.0.0-20261209123456-abcdef123456",
+	"a.OS":      "darwin", "a.Arch": "arm64",
+	// where things are
+	"a.Self": "/home/someone/.local/bin/tty1", "page": "/home/someone/.local/share/tty1/games/gggggggggggggggg/gggggggggggggggg.6",
+	"a.Shelf.Session()": "/home/someone/.local/share/tty1/session.json",
+	"s.Relay":           "https://relay.usr.games", "a.Relay": "https://relay.usr.games",
+	// what went wrong, as another package or the arcade says it
+	"err":       "relay.usr.games could not be reached: dial tcp: lookup relay.usr.games: no such host",
+	"unlisted":  "usr.games could not be reached: dial tcp: lookup usr.games: no such host",
+	"said(err)": "No code is waiting for that email, or it ended; ask for a new one.",
+	"why":       "tty1 was stopped before the arcade answered, so it", "whether": "the session ended at the arcade too",
+	"look": "If not, it ends by itself after 180 days unused.",
+	`a.changed(told, "the session ended at the arcade too", "If not, it ends by itself after 180 days unused.").Error()`: "tty1 was stopped before the arcade answered, so it cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused.",
+	// players
+	"s.Handle": strings.Repeat("h", 16), "signed.Handle": strings.Repeat("h", 16), "handle": strings.Repeat("h", 16),
+	"marked(p.Handle, p.Mark)": strings.Repeat("h", 16) + " ★", "p.Title": "corner pocket", "p.Since": "2026-11-29",
+	"*p.Tickets": "99999", "where": "in the lobby", "p.Plan": strings.Repeat("plan ", 16),
+	"g.Matches": "9999", "matches": "matches", "won": ", 9999 won", "g.Won.N": "9999",
+	// boards and the card
+	"b.Day": "2026-12-09", "wide": "18", "p.Rank": "9999", "p.Score": "99999", "mark": "  you",
+	`card.Week.Format("2 Jan")`: "30 Nov", `card.Until.Format("2 Jan")`: "6 Dec", "len(card.Boxes)": "10",
+	"tickets(card.Pays.N)": "99999 tickets",
+	// the counter
+	"n": "99999", "c.Tickets": "99999", "tickets(c.Tickets)": "99999 tickets", "shows": "★", "price": "1500",
+	"state": "  yours, in use", "head": "FELTS, for breakshot's table", "kind": "title", "what": "The corner pocket title",
+	"tickets(prize.Price)": "99999 tickets", "prize.Price": "99999", "tickets(counter.Tickets)": "99999 tickets",
+	"sentence(tickets(left))": "99999 tickets", "prizeWords(kind, name)": "corner pocket title", "words": "corner pocket",
+	"question": "Type " + strings.Repeat("h", 16) + " to go on:",
+	"usage":    usage,
+}
+
+// The lines not measured, by their file and how their call begins, and why.
+var unmeasured = []struct{ file, call, why string }{
+	{"cli.go", "fmt.Fprintln(w, ", "ls's table: its rows carry the site's blurbs, which run past a line"},
+	{"cli.go", "fmt.Fprintln(a.Out, strings.TrimRight(line", "ls's table, as it is printed"},
+	{"doctor.go", `fmt.Fprintf(w, "%s\t%s\t%s\n", title`, "doctor's rows, held to the words of the site's /terminals"},
+	{"account.go", `fmt.Fprintf(a.Err, "Your session ended, so %s plays as a guest.`, "the guest notice before a game, outside this change"},
+	{"account.go", `fmt.Fprintf(a.Err, "The arcade could not give %s a token for playing`, "the guest notice before a game, outside this change"},
+}
+
+// TestEveryLineFits holds every line tty1 prints to 78 columns: the help, and each line the code
+// in this package writes, rendered with the longest real value of each of its parts. An error is
+// measured as tty1 prints it, through printed.
+func TestEveryLineFits(t *testing.T) {
+	for _, line := range strings.Split(usage, "\n") {
+		if n := utf8.RuneCountInString(line); n > width {
+			t.Errorf("the help's line %q is %d columns", line, n)
+		}
+	}
+	// A misuse is measured below as misuse prints it, through fit; these hold misuse to that.
+	w := newWorld(t)
+	for _, args := range [][]string{{"redeem"}, {"use", "felt"}, {"plan", "a", "b"}, {"profile", "a", "b"}} {
+		_, out, errs := w.run(args...)
+		for _, line := range strings.Split(out+errs, "\n") {
+			if n := utf8.RuneCountInString(line); n > width {
+				t.Errorf("%v: a line of %d columns: %q", args, n, line)
+			}
+		}
+	}
+	measured := 0
+	lines(t, func(where string, fn string, call *ast.CallExpr, render func(ast.Expr) string) {
+		var said string
+		switch fn {
+		case "fmt.Fprintf":
+			said = render(&ast.CallExpr{Fun: ast.NewIdent("fmt.Sprintf"), Args: call.Args[1:]})
+		case "fmt.Fprintln", "fmt.Fprint":
+			var parts []string
+			for _, a := range call.Args[1:] {
+				parts = append(parts, render(a))
+			}
+			said = strings.Join(parts, " ")
+		case "a.misuse":
+			said = fit(render(call.Args[0]))
+		case "fmt.Errorf", "errors.New":
+			said = printed(errors.New(render(call)))
+		}
+		measured++
+		// A table's columns are parted by two spaces.
+		for _, line := range strings.Split(strings.ReplaceAll(said, "\t", "  "), "\n") {
+			if n := utf8.RuneCountInString(line); n > width {
+				t.Errorf("%s: a line of %d columns: %q", where, n, line)
+			}
+		}
+	})
+	t.Logf("measured the help's %d lines and %d lines of the code", strings.Count(usage, "\n"), measured)
+	if measured < 150 {
+		t.Errorf("measured %d lines, which is fewer than the package prints: is this test still finding them?", measured)
+	}
+}
+
+// TestEveryErrorIsASentence holds each error and each misuse written here to a whole sentence: it
+// starts with a capital, or with a name that is lowercase by design, and ends with a full stop.
+func TestEveryErrorIsASentence(t *testing.T) {
+	found := 0
+	lines(t, func(where string, fn string, call *ast.CallExpr, render func(ast.Expr) string) {
+		if fn != "fmt.Errorf" && fn != "errors.New" && fn != "a.misuse" {
+			return
+		}
+		lit, ok := call.Args[0].(*ast.BasicLit)
+		if !ok {
+			return // made of other words: they are measured where they are written
+		}
+		found++
+		text, _ := strconv.Unquote(lit.Value)
+		first, _ := utf8.DecodeRuneInString(text)
+		// A sentence may start with a name: tty1's, or a game's given by a verb.
+		if !unicode.IsUpper(first) && !strings.HasPrefix(text, "tty1 ") && !strings.HasPrefix(text, "%") {
+			t.Errorf("%s: %q starts with neither a capital nor a name", where, text)
+		}
+		// Or end with what another sentence is put in: the end of a sentence that says why.
+		if !strings.HasSuffix(text, ".") && text != "%s cannot say whether %s. %s" {
+			t.Errorf("%s: %q does not end with a full stop", where, text)
+		}
+	})
+	t.Logf("read %d errors and misuses", found)
+	if found < 60 {
+		t.Errorf("found %d errors, which is fewer than the package has: is this test still finding them?", found)
+	}
+}
+
+// lines calls each with every call in this package's code that prints a line or makes an error,
+// where it is, and a way to render an expression with the longest real values.
+func lines(t *testing.T, each func(where, fn string, call *ast.CallExpr, render func(ast.Expr) string)) {
+	t.Helper()
+	fset := token.NewFileSet()
+	entries, err := os.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := func(e ast.Expr) string {
+		var b strings.Builder
+		printer.Fprint(&b, fset, e)
+		return b.String()
+	}
+	var render func(ast.Expr) string
+	render = func(e ast.Expr) string {
+		switch e := e.(type) {
+		case *ast.BasicLit:
+			if e.Kind == token.STRING {
+				s, _ := strconv.Unquote(e.Value)
+				return s
+			}
+			return e.Value
+		case *ast.BinaryExpr:
+			return render(e.X) + render(e.Y)
+		case *ast.CallExpr:
+			switch source(e.Fun) {
+			case "fmt.Sprintf", "fmt.Errorf":
+				var args []any
+				for _, a := range e.Args[1:] {
+					// A count is given as a number, for %d and for a width as %-*s takes.
+					if n, err := strconv.Atoi(render(a)); err == nil {
+						args = append(args, n)
+					} else {
+						args = append(args, render(a))
+					}
+				}
+				return fmt.Sprintf(strings.ReplaceAll(render(e.Args[0]), "%w", "%v"), args...)
+			case "errors.New":
+				return render(e.Args[0])
+			case "fit":
+				return fit(render(e.Args[0]))
+			case "Clean":
+				return Clean(render(e.Args[0]))
+			case "printed":
+				return printed(errors.New(render(e.Args[0])))
+			}
+		}
+		if v, ok := longest[source(e)]; ok {
+			return v
+		}
+		t.Errorf("%s: no longest value for %s: add it to longest", fset.Position(e.Pos()), source(e))
+		return ""
+	}
+	for _, entry := range entries {
+		name := entry.Name()
+		if !strings.HasSuffix(name, ".go") || strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		file, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok {
+				return true
+			}
+			switch f := source(call.Fun); f {
+			case "fmt.Fprintf", "fmt.Fprintln", "fmt.Fprint", "a.misuse", "fmt.Errorf", "errors.New":
+				for _, u := range unmeasured {
+					if u.file == name && strings.HasPrefix(source(call), u.call) {
+						return true
+					}
+				}
+				each(fmt.Sprintf("%s:%d", name, fset.Position(call.Pos()).Line), f, call, render)
+			}
+			return true
+		})
+	}
+}
+
+func TestFitBreaksAfterASentenceThenBetweenWords(t *testing.T) {
+	long := strings.Repeat("word ", 20) + "end."
+	for _, tt := range []struct{ in, want string }{
+		{"Short. Stays whole.", "Short. Stays whole."},
+		// After the sentence that ends in time, though a word more would fit.
+		{"Signed out here. " + long, "Signed out here.\n" + fit(long)},
+		{long, strings.TrimSpace(strings.Repeat("word ", 15)) + "\n" + strings.Repeat("word ", 5) + "end."},
+		// A word longer than a line is left whole, and what follows it goes on.
+		{strings.Repeat("x", 90) + " and more.", strings.Repeat("x", 90) + " and more."},
+		{"A path: " + strings.Repeat("x", 90) + " follows.", "A path:\n" + strings.Repeat("x", 90) + " follows."},
+		// Lines already parted stay parted.
+		{"One.\nTwo.", "One.\nTwo."},
+	} {
+		got := fit(tt.in)
+		if got != tt.want {
+			t.Errorf("fit(%q) =\n%s\nwant\n%s", tt.in, got, tt.want)
+		}
+		for _, line := range strings.Split(got, "\n") {
+			if n := utf8.RuneCountInString(line); n > width && strings.Contains(line, " ") && !strings.HasPrefix(line, "xxx") {
+				t.Errorf("fit(%q) left a line of %d columns: %q", tt.in, n, line)
+			}
+		}
+	}
+}
+
+func TestAnErrorIsPrintedAsASentence(t *testing.T) {
+	for in, want := range map[string]string{
+		"the list could not be read":   "the list could not be read.",
+		"The list could not be read.":  "The list could not be read.",
+		"The list could not be read..": "The list could not be read.",
+	} {
+		if got := printed(errors.New(in)); got != want {
+			t.Errorf("printed(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

@@ -19,6 +19,7 @@ import (
 	"text/tabwriter"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"glonk.dev/engine"
 
@@ -71,12 +72,17 @@ var reserved = map[string]bool{"tty1": true, "arcade": true, "relay": true}
 // atOnce is how many games ls asks about at the same time.
 const atOnce = 8
 
-const usage = `tty1 is the usr.games launcher: it brings the games home, keeps them current, and starts them.
+// width is the most columns a line tty1 prints may take: 80, less one at each side.
+const width = 78
 
+const usage = `tty1 is the usr.games launcher: it brings the games home,
+keeps them current, and starts them.
+
+  tty1 NAME [...]         play a game, bringing it home first if need be
   tty1 ls                 list the games
   tty1 install NAME       bring a game home
   tty1 update [NAME]      bring everything up to date, or one game
-  tty1 run NAME [...]     start a game
+  tty1 run NAME [...]     start a game, as tty1 NAME does
   tty1 doctor             say what this terminal can do
   tty1 man [NAME]         show the manual page of a game, or this program's
   tty1 login              sign in to the arcade, with a code mailed to you
@@ -94,7 +100,8 @@ const usage = `tty1 is the usr.games launcher: it brings the games home, keeps t
   tty1 help               show this
   tty1 --version          say which tty1 this is
 
-A release is checked against the studio's signature before anything of it is unpacked.
+A release is checked against the studio's signature
+before anything of it is unpacked.
 `
 
 // Run does what the command line asks and returns the status to exit with: 0 when it was done,
@@ -113,92 +120,93 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		return 0
 	case "ls":
 		if len(rest) != 0 {
-			return a.misuse("tty1 ls takes nothing after it")
+			return a.misuse("tty1 ls takes nothing after it.")
 		}
 		return a.ls(ctx)
 	case "install":
 		if len(rest) != 1 {
-			return a.misuse("tty1 install takes one game, as in: tty1 install rustwake")
+			return a.misuse("tty1 install takes one game, as in: tty1 install rustwake.")
 		}
 		return a.status(a.install(ctx, rest[0], false))
 	case "update":
 		if len(rest) > 1 {
-			return a.misuse("tty1 update takes one game, or none for everything")
+			return a.misuse("tty1 update takes one game, or none for everything.")
 		}
 		return a.update(ctx, rest)
 	case "run":
 		if len(rest) == 0 {
-			return a.misuse("tty1 run takes a game, as in: tty1 run rustwake")
+			return a.misuse("tty1 run takes a game, as in: tty1 run rustwake.")
 		}
 		return a.run(ctx, rest[0], rest[1:])
 	case "man":
 		if len(rest) > 1 {
-			return a.misuse("tty1 man takes one game, or none for tty1's own page")
+			return a.misuse("tty1 man takes one game, or none for tty1's own page.")
 		}
 		return a.status(a.man(rest))
 	case "doctor":
 		if len(rest) != 0 {
-			return a.misuse("tty1 doctor takes nothing after it")
+			return a.misuse("tty1 doctor takes nothing after it.")
 		}
 		return a.doctor()
 	case "login", "logout", "whoami":
 		if len(rest) != 0 {
-			return a.misuse("tty1 " + cmd + " takes nothing after it")
+			return a.misuse("tty1 " + cmd + " takes nothing after it.")
 		}
 		do := map[string]func(context.Context) error{"login": a.login, "logout": a.logout, "whoami": a.whoami}[cmd]
 		return a.status(do(ctx))
 	case "who":
 		if len(rest) > 1 || len(rest) == 1 && rest[0] != "--hide" && rest[0] != "--show" {
-			return a.misuse("tty1 who takes --hide, --show, or nothing")
+			return a.misuse("tty1 who takes --hide, --show, or nothing.")
 		}
 		return a.status(a.who(ctx, strings.Join(rest, "")))
 	case "profile":
 		if len(rest) > 1 {
-			return a.misuse("tty1 profile takes one handle, or none for your own, as in: tty1 profile kyro")
+			return a.misuse("tty1 profile takes one handle, or none for your own, as in: tty1 profile kyro.")
 		}
 		return a.status(a.profile(ctx, strings.Join(rest, "")))
 	case "scores":
 		if len(rest) != 1 || !fetch.Name(rest[0]) {
-			return a.misuse("tty1 scores takes one game, as in: tty1 scores breakshot")
+			return a.misuse("tty1 scores takes one game, as in: tty1 scores breakshot.")
 		}
 		return a.status(a.scores(ctx, rest[0]))
 	case "card":
 		if len(rest) > 1 || len(rest) == 1 && rest[0] != "--off" && rest[0] != "--on" {
-			return a.misuse("tty1 card takes --off, --on, or nothing")
+			return a.misuse("tty1 card takes --off, --on, or nothing.")
 		}
 		return a.status(a.card(ctx, strings.Join(rest, "")))
 	case "prizes":
 		if len(rest) != 0 {
-			return a.misuse("tty1 prizes takes nothing after it")
+			return a.misuse("tty1 prizes takes nothing after it.")
 		}
 		return a.status(a.prizes(ctx))
 	case "redeem", "use":
 		// A name of two words is one prize: night owl is night-owl.
 		if len(rest) < 2 || !arcade.Named(rest[0], strings.Join(rest[1:], "-")) {
-			return a.misuse("tty1 " + cmd + " takes a kind and a name, as in: tty1 " + cmd + " felt blue. tty1 prizes lists them")
+			return a.misuse("tty1 " + cmd + " takes a kind and a name, as in: tty1 " + cmd + " felt blue. tty1 prizes lists them.")
 		}
 		do := map[string]func(context.Context, string, string) error{"redeem": a.redeem, "use": a.use}[cmd]
 		return a.status(do(ctx, rest[0], strings.Join(rest[1:], "-")))
 	case "plan":
 		if len(rest) > 1 {
-			return a.misuse(`tty1 plan takes one line, in quotes, as in: tty1 plan "practising the break"`)
+			return a.misuse(`tty1 plan takes one line, in quotes, as in: tty1 plan "practising the break".`)
 		}
 		return a.status(a.plan(ctx, rest))
 	case "account":
 		if len(rest) != 1 || rest[0] != "delete" {
-			return a.misuse("tty1 account takes delete, as in: tty1 account delete")
+			return a.misuse("tty1 account takes delete, as in: tty1 account delete.")
 		}
 		return a.status(a.deleteAccount(ctx))
 	default:
+		// A command's own name is taken above, so it always wins over a game's.
 		if fetch.Name(cmd) {
-			return a.misuse(fmt.Sprintf("tty1 does not know %q. To start a game: tty1 run %s", cmd, cmd))
+			return a.play(ctx, cmd, rest)
 		}
-		return a.misuse(fmt.Sprintf("tty1 does not know %q", cmd))
+		return a.misuse(fmt.Sprintf("tty1 does not know %q.", cmd))
 	}
 }
 
 func (a *App) misuse(what string) int {
-	fmt.Fprintln(a.Err, what)
+	fmt.Fprintln(a.Err, fit(what))
 	fmt.Fprintln(a.Err, "tty1 help shows what it can do.")
 	return 2
 }
@@ -206,12 +214,51 @@ func (a *App) misuse(what string) int {
 // status prints why something could not be done, if it could not, and returns the exit status.
 func (a *App) status(err error) int {
 	if err != nil {
-		// An error can carry what the network said: the name in a certificate, the address of
-		// a redirect. It goes to a terminal as words, like everything else that was fetched.
-		fmt.Fprintln(a.Err, Clean(err.Error()))
+		fmt.Fprintln(a.Err, printed(err))
 		return 1
 	}
 	return 0
+}
+
+// printed is an error as tty1 prints it: as words, a whole sentence, in lines that fit. An error can
+// carry what the network said, the name in a certificate or the address of a redirect, and it
+// goes to a terminal as words, like everything else that was fetched. What another package says
+// may end without a full stop, and gets one.
+func printed(err error) string {
+	return fit(strings.TrimRight(Clean(err.Error()), ".") + ".")
+}
+
+// fit breaks s into lines of width columns at most: after a sentence where one ends in time, else
+// between words. A word longer than a line is left whole, since cutting it would change it.
+func fit(s string) string {
+	var lines []string
+	for _, line := range strings.Split(s, "\n") {
+		for utf8.RuneCountInString(line) > width {
+			cut, sentence, col := 0, 0, 0
+			for i, r := range line {
+				if col > width {
+					break
+				}
+				if r == ' ' {
+					cut = i
+					if i > 0 && line[i-1] == '.' {
+						sentence = i
+					}
+				}
+				col++
+			}
+			if sentence > 0 {
+				cut = sentence
+			}
+			if cut == 0 {
+				break
+			}
+			lines = append(lines, line[:cut])
+			line = strings.TrimLeft(line[cut:], " ")
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // installed returns the installed games whose folders have a game's name. A folder of any other
@@ -228,20 +275,21 @@ func (a *App) installed() []string {
 
 // newest asks for a program's newest release and checks it. The manifest it returns is one the
 // studio signed for that program, as of now, and the bytes are the manifest as it was signed.
-func (a *App) newest(ctx context.Context, name string) (release.Manifest, version.V, []byte, error) {
+// What it says names called, the game the program was asked for by.
+func (a *App) newest(ctx context.Context, program, called string) (release.Manifest, version.V, []byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	raw, sig, err := a.Net.Newest(ctx, name)
+	raw, sig, err := a.Net.Newest(ctx, program)
 	if err != nil {
 		return release.Manifest{}, version.V{}, nil, err
 	}
-	m, err := a.Signers.Newest(raw, sig, name, a.Now())
+	m, err := a.Signers.Newest(raw, sig, program, a.Now())
 	if err != nil {
-		return release.Manifest{}, version.V{}, nil, fmt.Errorf("the newest release of %s does not check out, so nothing of it was touched: %w", name, err)
+		return release.Manifest{}, version.V{}, nil, fmt.Errorf("The newest release of %s does not check out, so nothing of it was touched: %w.", called, err)
 	}
 	v, err := version.Parse(m.Version)
 	if err != nil {
-		return release.Manifest{}, version.V{}, nil, fmt.Errorf("the newest release of %s: %w", name, err)
+		return release.Manifest{}, version.V{}, nil, fmt.Errorf("The newest release of %s: %w.", called, err)
 	}
 	return m, v, raw, nil
 }
@@ -252,7 +300,7 @@ func (a *App) ls(ctx context.Context) int {
 	games, all, err := a.Net.Games(ctx)
 	if err != nil {
 		// With no list, what is installed is still worth showing: that needs no network.
-		fmt.Fprintln(a.Err, "The list of games could not be read:", Clean(err.Error()))
+		fmt.Fprintln(a.Err, printed(fmt.Errorf("The list of games could not be read: %w.", err)))
 		installed := a.installed()
 		if len(installed) == 0 {
 			return 1
@@ -264,7 +312,7 @@ func (a *App) ls(ctx context.Context) int {
 	}
 	rows, refused := usable(games, all)
 	for _, name := range refused {
-		fmt.Fprintln(a.Err, Clean(fmt.Sprintf("The list of games has a row tty1 cannot use, %q, so it is left out.", name)))
+		fmt.Fprintln(a.Err, fit(Clean(fmt.Sprintf("The list of games has a row tty1 cannot use, %q, so it is left out.", name))))
 	}
 	// A line for each row, then for each program no row is of, which is every program of a list
 	// that gives no rows.
@@ -324,18 +372,46 @@ func (a *App) ls(ctx context.Context) int {
 	}
 	wg.Wait()
 
-	// A column of today's that the arcade left empty in every row takes no room: its cells end in
-	// a vertical tab, which is what the writer discards.
-	w := tabwriter.NewWriter(a.Out, 0, 0, 2, ' ', tabwriter.DiscardEmptyColumns)
+	// A column left empty in every row takes no room: its cells end in a vertical tab, which is
+	// what the writer discards, and its heading is left empty with them. With no list, that is
+	// PLAYERS; signed out, or with an arcade that answered nothing, today's.
+	var table strings.Builder
+	w := tabwriter.NewWriter(&table, 0, 0, 2, ' ', tabwriter.DiscardEmptyColumns)
+	filled := func(cell func(fetch.Row) string) bool {
+		return slices.ContainsFunc(lines, func(l fetch.Row) bool { return Clean(cell(l)) != "" })
+	}
+	if len(lines) > 0 {
+		head := "GAME\t"
+		if filled(func(l fetch.Row) string { return l.Players }) {
+			head += "PLAYERS"
+		}
+		head += "\vHOME\t"
+		for c, name := range []string{"BEST", "YOURS", "STAMPS"} {
+			if slices.ContainsFunc(today, func(cells [3]string) bool { return cells[c] != "" }) {
+				head += name
+			}
+			if today != nil {
+				head += "\v"
+			}
+		}
+		if filled(func(l fetch.Row) string { return l.Blurb }) {
+			head += "ABOUT"
+		}
+		fmt.Fprintln(w, head)
+	}
 	for i, l := range lines {
 		// The list is the site's word, not the studio's signature: it is printed as words only.
-		line := l.Name + "(6)\t" + Clean(l.Players) + "\t" + Clean(states[first[l.Program]]) + "\t"
+		line := l.Name + "(6)\t" + Clean(l.Players) + "\v" + Clean(states[first[l.Program]]) + "\t"
 		if today != nil {
 			line += strings.Join(today[i][:], "\v") + "\v"
 		}
 		fmt.Fprintln(w, line+Clean(l.Blurb))
 	}
 	w.Flush()
+	// A row with nothing after a column is not padded out to the next.
+	for line := range strings.Lines(table.String()) {
+		fmt.Fprintln(a.Out, strings.TrimRight(line, " \n"))
+	}
 	if len(lines) == 0 {
 		fmt.Fprintln(a.Out, "No games are listed yet.")
 	}
@@ -368,10 +444,10 @@ func (a *App) today(ctx context.Context, s arcade.Session, game string, stamps a
 	cells := [3]string{2: stamps.Marks(game)}
 	if b, err := a.client(s.Relay).Scores(ctx, s.Token, game); err == nil {
 		if len(b.Board) > 0 {
-			cells[0] = fmt.Sprintf("best %d", b.Board[0].Score)
+			cells[0] = fmt.Sprint(b.Board[0].Score)
 		}
 		if b.You != nil {
-			cells[1] = fmt.Sprintf("yours %d", b.You.Score)
+			cells[1] = fmt.Sprint(b.You.Score)
 		}
 	}
 	return cells
@@ -386,41 +462,55 @@ func (a *App) home(name string) (string, bool) {
 	return a.Shelf.Row(name)
 }
 
-// state says in a few words where a game stands: installed or not, and what is newer.
+// state says in a few words whether a program's games are home, and whether a newer release is
+// out. It names no version: a game of a program's has the program's, which each of its rows
+// would repeat.
 func (a *App) state(ctx context.Context, name string) string {
 	have, installed := a.Shelf.Version(name)
-	_, newest, _, err := a.newest(ctx, name)
+	_, newest, _, err := a.newest(ctx, name, name)
 	switch {
 	case errors.Is(err, fetch.ErrNoRelease) && installed:
-		return have
+		return "yes"
 	case errors.Is(err, fetch.ErrNoRelease):
 		return "no release yet"
 	case err != nil && installed:
-		return have + ", newest unknown"
+		return "yes, newest unknown"
 	case err != nil:
-		return "not installed, newest unknown"
+		return "no, newest unknown"
 	case !installed:
-		return "not installed, " + newest.String() + " is out"
+		return "no"
 	}
 	if old, perr := version.Parse(have); perr == nil && newest.Compare(old) > 0 {
-		return have + ", " + newest.String() + " is out"
+		return "yes, a newer one is out"
 	}
-	return have
+	return "yes"
 }
 
 // install brings a game's newest release home. With mustHave it is an update: a game that is
-// not installed is not brought home by being asked to be kept current. A game of a program's
-// brings the program, and its rows are kept beside it.
+// not installed is not brought home by being asked to be kept current.
 func (a *App) install(ctx context.Context, name string, mustHave bool) error {
 	switch {
 	case !fetch.Name(name):
-		return fmt.Errorf("%q is not the name of a game. tty1 ls lists them", name)
+		return fmt.Errorf("%q is not the name of a game. tty1 ls lists them.", name)
 	case reserved[name]:
-		return fmt.Errorf("%s is not a game. tty1 update keeps tty1 itself current", name)
+		return fmt.Errorf("%s is not a game. tty1 update keeps tty1 itself current.", name)
 	}
-	listing, cancel := context.WithTimeout(ctx, 30*time.Second)
-	games, all, unlisted := a.Net.Games(listing)
-	cancel()
+	games, all, unlisted := a.games(ctx)
+	return a.bring(ctx, name, mustHave, a.Out, games, all, unlisted)
+}
+
+// games reads the site's list of games, waiting no longer than a list may take.
+func (a *App) games(ctx context.Context) ([]fetch.Game, []fetch.Row, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return a.Net.Games(ctx)
+}
+
+// bring brings a game's newest release home, as the list given says, or with no list, which
+// unlisted says why, as the shelf does. A game of a program's brings the program, and its rows are
+// kept beside it. Every line names the game asked for, never the program that holds it. What came
+// of it is told to said; that a download starts is told to the player always, since it may be long.
+func (a *App) bring(ctx context.Context, name string, mustHave bool, said io.Writer, games []fetch.Game, all []fetch.Row, unlisted error) error {
 	rows, _ := usable(games, all)
 	// The list says which program holds a game; with no list, the rows on the shelf say.
 	program := name
@@ -446,18 +536,18 @@ func (a *App) install(ctx context.Context, name string, mustHave bool) error {
 	}
 	keep := func() error {
 		if err := a.Shelf.SetRows(program, held); err != nil {
-			return fmt.Errorf("tty1 could not note which games %s holds: %w", program, err)
+			return fmt.Errorf("tty1 could not note that %s is home: %w.", name, err)
 		}
 		return nil
 	}
 
 	have, installed := a.Shelf.Version(program)
 	if mustHave && !installed {
-		return fmt.Errorf("%s is not installed. Bring it home with: tty1 install %s", name, name)
+		return fmt.Errorf("%s is not installed. tty1 install %s brings it home.", name, name)
 	}
-	m, newest, raw, err := a.newest(ctx, program)
+	m, newest, raw, err := a.newest(ctx, program, name)
 	if errors.Is(err, fetch.ErrNoRelease) {
-		return fmt.Errorf("%s has no release yet, so there is nothing to bring home", program)
+		return fmt.Errorf("%s has no release yet, so there is nothing to bring home.", name)
 	}
 	if err != nil {
 		return err
@@ -465,11 +555,11 @@ func (a *App) install(ctx context.Context, name string, mustHave bool) error {
 	// The release repository says which release is newest; the site's list says too, so that an
 	// older release put in its place is refused on a first install as on an update.
 	if unlisted != nil {
-		fmt.Fprintf(a.Err, "tty1 could not read the list of games, so it could not check that %s %s is the newest release: %v\n", program, newest, unlisted)
+		fmt.Fprintln(a.Err, printed(fmt.Errorf("tty1 could not read the list of games, so it could not check that %s %s is the newest release: %w.", name, newest, unlisted)))
 	}
 	for _, g := range games {
 		if floor, err := version.Parse(g.Version); g.Name == program && err == nil && newest.Compare(floor) < 0 {
-			return fmt.Errorf("the newest release of %s is %s, older than the %s the list of games names: tty1 does not go back, and left it as it is", program, newest, floor)
+			return fmt.Errorf("The newest release of %s is %s, older than the %s the list of games names: tty1 does not go back, and left it as it is.", name, newest, floor)
 		}
 	}
 	if installed {
@@ -479,37 +569,39 @@ func (a *App) install(ctx context.Context, name string, mustHave bool) error {
 			// What is on the shelf cannot be placed: the newest release replaces it.
 		case newest.Compare(old) < 0:
 			// An older release where the newest should be is what a release put back looks like.
-			return fmt.Errorf("the newest release of %s is %s, older than the %s installed: tty1 does not go back, and left it as it is", program, newest, have)
+			return fmt.Errorf("The newest release of %s is %s, older than the %s installed: tty1 does not go back, and left it as it is.", name, newest, have)
 		case newest.Compare(old) == 0:
-			fmt.Fprintf(a.Out, "%s %s is already here.\n", program, have)
+			fmt.Fprintf(said, "%s %s is already here.\n", name, have)
 			return keep()
 		}
 	}
 
-	stage, err := a.fetch(ctx, program, m)
+	fmt.Fprintf(a.Out, "Bringing %s home...\n", name)
+	stage, err := a.fetch(ctx, program, name, m)
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(stage)
 	if err := a.Shelf.Put(program, stage, raw); err != nil {
-		return fmt.Errorf("%s %s could not be put in place: %w", program, newest, err)
+		return fmt.Errorf("%s %s could not be put in place: %w.", name, newest, err)
 	}
 	if installed {
-		fmt.Fprintf(a.Out, "%s is now %s, up from %s.\n", program, newest, Clean(have))
+		fmt.Fprintf(said, "%s is now %s, up from %s.\n", name, newest, Clean(have))
 	} else {
-		fmt.Fprintf(a.Out, "%s %s is home. Start it with: tty1 run %s\n", program, newest, name)
+		fmt.Fprintf(said, "%s is home. Start it with: tty1 %s\n", name, name)
 	}
 	return keep()
 }
 
-// fetch downloads the archive of a checked release for this machine and unpacks it into a new
-// folder, which it returns for the caller to put in place and to remove. The order is the whole
-// point: the archive is first read to its end into a file while its size and hash are checked
-// against the manifest, and only an archive that passed is unpacked.
-func (a *App) fetch(ctx context.Context, name string, m release.Manifest) (string, error) {
+// fetch downloads the archive of a checked release of a program for this machine and unpacks it
+// into a new folder, which it returns for the caller to put in place and to remove. The order is
+// the whole point: the archive is first read to its end into a file while its size and hash are
+// checked against the manifest, and only an archive that passed is unpacked. What it says names
+// called, the game the program was asked for by.
+func (a *App) fetch(ctx context.Context, program, called string, m release.Manifest) (string, error) {
 	file, ok := m.For(a.OS, a.Arch)
 	if !ok {
-		return "", fmt.Errorf("%s %s has no build for %s on %s", name, m.Version, a.OS, a.Arch)
+		return "", fmt.Errorf("%s %s has no build for %s on %s.", called, m.Version, a.OS, a.Arch)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
 	defer cancel()
@@ -532,20 +624,20 @@ func (a *App) fetch(ctx context.Context, name string, m release.Manifest) (strin
 	defer os.Remove(archive.Name())
 	defer archive.Close()
 
-	body, err := a.Net.File(ctx, name, m.Version, file.Name)
+	body, err := a.Net.File(ctx, program, m.Version, file.Name)
 	if err != nil {
 		return "", err
 	}
 	err = m.Check(file.Name, io.TeeReader(body, archive))
 	body.Close()
 	if err != nil {
-		return "", fmt.Errorf("%s %s was not installed: what was downloaded is not what the release names: %w", name, m.Version, err)
+		return "", fmt.Errorf("%s %s was not installed: what was downloaded is not what the release names: %w.", called, m.Version, err)
 	}
 	if _, err := archive.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
 	if _, err := unpack.Into(stage, archive); err != nil {
-		return "", fmt.Errorf("%s %s was not installed: %w", name, m.Version, err)
+		return "", fmt.Errorf("%s %s was not installed: %w.", called, m.Version, err)
 	}
 	done = true
 	return stage, nil
@@ -575,42 +667,44 @@ func (a *App) update(ctx context.Context, rest []string) int {
 // moment is there half a tty1.
 func (a *App) updateSelf(ctx context.Context) error {
 	if !a.Released {
-		fmt.Fprintf(a.Out, "This tty1 (%s) was not installed from a release, so it does not replace itself. Update it the way you got it, such as: go install usr.games/tty1@latest\n", a.Version)
+		// The command on a line of its own, whole, so that it can be copied as it is.
+		fmt.Fprintln(a.Out, fit(fmt.Sprintf("This tty1 (%s) was not installed from a release, so it does not replace itself. Update it the way you got it, such as:", Clean(a.Version))))
+		fmt.Fprintln(a.Out, "go install usr.games/tty1@latest")
 		return nil
 	}
 	current, err := version.Parse(a.Version)
 	if err != nil {
-		return fmt.Errorf("tty1 cannot tell its own version, %q, so it will not replace itself", a.Version)
+		return fmt.Errorf("tty1 cannot tell its own version, %q, so it will not replace itself.", a.Version)
 	}
-	m, newest, _, err := a.newest(ctx, "tty1")
+	m, newest, _, err := a.newest(ctx, "tty1", "tty1")
 	// This tty1 came from a release, so an answer of no release at all is the answer that is wrong.
 	if errors.Is(err, fetch.ErrNoRelease) {
-		return fmt.Errorf("GitHub answered that tty1 has no release, though this one came from a release: tty1 left itself as it is, so try again later")
+		return errors.New("GitHub answered that tty1 has no release, though this one came from a release: tty1 left itself as it is, so try again later.")
 	}
 	if err != nil {
 		return err
 	}
 	switch c := newest.Compare(current); {
 	case c < 0:
-		return fmt.Errorf("the newest release of tty1 is %s, older than this %s: tty1 does not go back, and left itself as it is", newest, current)
+		return fmt.Errorf("The newest release of tty1 is %s, older than this %s: tty1 does not go back, and left itself as it is.", newest, current)
 	case c == 0:
 		fmt.Fprintf(a.Out, "tty1 %s is current.\n", current)
 		return nil
 	}
-	stage, err := a.fetch(ctx, "tty1", m)
+	stage, err := a.fetch(ctx, "tty1", "tty1", m)
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(stage)
 	program, err := os.ReadFile(filepath.Join(stage, "tty1"))
 	if err != nil {
-		return fmt.Errorf("tty1 %s was not installed: its archive holds no tty1", newest)
+		return fmt.Errorf("tty1 %s was not installed: its archive holds no tty1.", newest)
 	}
 	// A new file of a name nobody could have guessed, never one that may already be there: a
 	// link left beside tty1 would otherwise be written through, and tty1 would become that link.
 	beside, err := os.CreateTemp(filepath.Dir(a.Self), ".tty1-new-")
 	if err != nil {
-		return fmt.Errorf("tty1 could not write beside itself, at %s, so it left itself as it is: %w", a.Self, err)
+		return fmt.Errorf("tty1 could not write beside itself, at %s, so it left itself as it is: %w.", a.Self, err)
 	}
 	defer os.Remove(beside.Name())
 	_, err = beside.Write(program)
@@ -624,20 +718,70 @@ func (a *App) updateSelf(ctx context.Context) error {
 		err = os.Rename(beside.Name(), a.Self)
 	}
 	if err != nil {
-		return fmt.Errorf("tty1 could not replace itself at %s, so it left itself as it is: %w", a.Self, err)
+		return fmt.Errorf("tty1 could not replace itself at %s, so it left itself as it is: %w.", a.Self, err)
 	}
 	fmt.Fprintf(a.Out, "tty1 is now %s, up from %s.\n", newest, current)
 	return nil
 }
 
+// play starts a game by its name alone, as tty1 run does. It is the way in that tty1 NAME takes
+// and tty1 run does not, so what plays before a game started by its name alone goes here. A word
+// that names no game is a command line tty1 does not understand.
+func (a *App) play(ctx context.Context, name string, args []string) int {
+	program, err := a.ready(ctx, name)
+	if errors.As(err, new(notAGame)) {
+		return a.misuse(fmt.Sprintf("tty1 does not know %q.", name))
+	}
+	if err != nil {
+		return a.status(err)
+	}
+	return a.status(a.start(ctx, name, program, args))
+}
+
+// run starts a game named after tty1 run: what plays before a game by its name alone does not.
 func (a *App) run(ctx context.Context, name string, args []string) int {
-	if !fetch.Name(name) {
-		return a.status(fmt.Errorf("%q is not the name of a game. tty1 ls lists them", name))
+	program, err := a.ready(ctx, name)
+	if err != nil {
+		return a.status(err)
 	}
-	program, ok := a.home(name)
-	if !ok {
-		return a.status(fmt.Errorf("%s is not installed. Bring it home with: tty1 install %s", name, name))
+	return a.status(a.start(ctx, name, program, args))
+}
+
+// notAGame is why a name starts nothing when no game has it.
+type notAGame struct{ error }
+
+// ready returns the installed program that starts a game, bringing it home first if it is not.
+// Only a game the site's list names is brought home, so a word nothing names downloads nothing;
+// with no list, nothing is brought home.
+func (a *App) ready(ctx context.Context, name string) (string, error) {
+	switch {
+	case !fetch.Name(name):
+		return "", notAGame{fmt.Errorf("%q is not the name of a game. tty1 ls lists them.", name)}
+	case reserved[name]:
+		return "", notAGame{fmt.Errorf("%s is not a game. tty1 update keeps tty1 itself current.", name)}
 	}
+	if program, ok := a.home(name); ok {
+		return program, nil
+	}
+	games, all, err := a.games(ctx)
+	if err != nil {
+		return "", fmt.Errorf("The list of games could not be read, so %s was not brought home: %w.", name, err)
+	}
+	rows, _ := usable(games, all)
+	if !slices.ContainsFunc(games, func(g fetch.Game) bool { return g.Name == name }) && !slices.ContainsFunc(rows, func(r fetch.Row) bool { return r.Name == name }) {
+		return "", notAGame{fmt.Errorf("%q is not the name of a game. tty1 ls lists them.", name)}
+	}
+	// Brought home in silence but for the download: the game starts next, which says the rest.
+	if err := a.bring(ctx, name, false, io.Discard, games, all, nil); err != nil {
+		return "", err
+	}
+	// The list named it and it is home now, with its rows kept beside its program.
+	program, _ := a.home(name)
+	return program, nil
+}
+
+// start starts an installed game in tty1's place: its program, opened at the game.
+func (a *App) start(ctx context.Context, name, program string, args []string) error {
 	if program != name {
 		// A game of a program's starts the program at that game. Its name goes last, since a
 		// program reads its flags before it.
@@ -659,9 +803,9 @@ func (a *App) run(ctx context.Context, name string, args []string) int {
 		}
 	}
 	if err := a.Exec(path, append([]string{program}, args...), env); err != nil {
-		return a.status(fmt.Errorf("%s could not be started: %w", name, err))
+		return fmt.Errorf("%s could not be started: %w.", name, err)
 	}
-	return 0
+	return nil
 }
 
 // Clean returns s with nothing in it that could move a terminal's cursor or change its colours:

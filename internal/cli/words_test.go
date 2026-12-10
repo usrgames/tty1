@@ -152,8 +152,8 @@ func TestLsAsksAboutAFewGamesAtATime(t *testing.T) {
 	w.app.Net.Releases = held.URL
 
 	status, out, errs := w.run("ls")
-	if status != 0 || strings.Count(out, "\n") != 60 {
-		t.Fatalf("wanted all 60 games listed, got status %d and %d lines: %s", status, strings.Count(out, "\n"), errs)
+	if status != 0 || strings.Count(out, "\n") != 61 {
+		t.Fatalf("wanted the heading and all 60 games listed, got status %d and %d lines: %s", status, strings.Count(out, "\n"), errs)
 	}
 	if asked != 60 {
 		t.Errorf("wanted each game asked about once, got %d questions", asked)

@@ -38,10 +38,10 @@ var keyTerminals = []string{"Ghostty", "kitty", "WezTerm", "foot", "iTerm2", "Al
 func (a *App) doctor() int {
 	t, err := a.Probe()
 	if err != nil {
-		return a.status(fmt.Errorf("tty1 could not ask this terminal what it can do: %w", err))
+		return a.status(fmt.Errorf("tty1 could not ask this terminal what it can do: %w.", err))
 	}
 	if !t.IsTerminal {
-		return a.status(errors.New("tty1 doctor has to run in a terminal, and its input or its output is not one: a game could not run here either"))
+		return a.status(errors.New("tty1 doctor has to run in a terminal, and its input or its output is not one: a game could not run here either."))
 	}
 
 	w := tabwriter.NewWriter(a.Out, 0, 0, 3, ' ', 0)
