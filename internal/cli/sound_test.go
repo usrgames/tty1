@@ -25,6 +25,8 @@ func (e *ear) Cue(name string) {
 	e.heard = append(e.heard, name)
 }
 
+func (e *ear) Open() {}
+
 func (e *ear) count(name string) (n int) {
 	e.mu.Lock()
 	defer e.mu.Unlock()

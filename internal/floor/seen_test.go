@@ -239,11 +239,11 @@ func TestSOnTheIntroRowGoesToTheSignIn(t *testing.T) {
 	tr.listed(3)
 	tr.to('6', "You", shows("Intro"))
 	tr.press(engine.KeyDown)
-	if rows := tr.f.youRows(); rows[tr.f.youSel] != "intro" {
-		t.Fatalf("wanted the Intro row, got %q", rows[tr.f.youSel])
+	if on := tr.f.youOn(tr.f.youRows()); on != "intro" {
+		t.Fatalf("wanted the Intro row, got %q", on)
 	}
 	tr.press('s')
-	if rows := tr.f.youRows(); rows[tr.f.youSel] != "signin" || tr.f.field == nil {
-		t.Errorf("wanted the sign-in row with its field, got %q and field %v", rows[tr.f.youSel], tr.f.field != nil)
+	if on := tr.f.youOn(tr.f.youRows()); on != "signin" || tr.f.field == nil {
+		t.Errorf("wanted the sign-in row with its field, got %q and field %v", on, tr.f.field != nil)
 	}
 }

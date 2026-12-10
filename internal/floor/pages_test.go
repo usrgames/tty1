@@ -774,10 +774,92 @@ func TestAKeyAfterAShorterAnswerFindsItsPlace(t *testing.T) {
 	tr.press(engine.KeyEnter)
 	tr.press(engine.KeyEscape)
 	tr.to('6', "You", shows("Sign out"))
-	tr.f.youSel = 99
+	tr.f.youRow = "signin" // a guest's, gone
 	tr.press(engine.KeyDown)
-	tr.f.youSel = 99
+	tr.f.youRow = "signin" // a guest's, gone
 	tr.press(engine.KeyEnter)
+}
+
+// The row of You the player is on stays theirs as rows come and go: a profile that comes to no
+// answer takes Plan away, and one that answers brings it back, and a key meant for Sound is
+// Sound's either way, not Sign out's or Intro's.
+func TestTheYouRowStaysPutAsRowsComeAndGo(t *testing.T) {
+	// Plan taken away: Enter on Sound signs nobody out, and Right turns the sound off.
+	h := aDay()
+	hold := make(chan struct{})
+	h.hold, h.arcade = hold, arcade.ErrUnreachable
+	tr := open(t, h, t.TempDir(), 120, 40, True)
+	tr.listed(3)
+	tr.to('6', "You", shows("Sign out"))
+	tr.press(engine.KeyDown)
+	tr.press(engine.KeyDown) // Sound, under Plan and Intro
+	if on := tr.f.youOn(tr.f.youRows()); on != "sound" {
+		t.Fatalf("wanted the Sound row, got %q", on)
+	}
+	close(hold)
+	tr.until("no answer", shows(offlineLine))
+	tr.press(engine.KeyEnter)
+	for range 30 {
+		tr.frame()
+	}
+	if h.count("logout") != 0 || !tr.f.signedIn {
+		t.Errorf("Enter on Sound once Plan went: wanted nobody signed out, got asked %v", h.asked)
+	}
+	tr.press(engine.KeyRight)
+	if !tr.f.mute || tr.f.introSet() != "full" {
+		t.Errorf("Right on Sound once Plan went: wanted the sound off, got mute %v, intro %q", tr.f.mute, tr.f.introSet())
+	}
+
+	// Plan brought back: Right on Sound turns the sound off, and leaves the intro.
+	h = aDay()
+	h.arcade = arcade.ErrUnreachable
+	tr = open(t, h, t.TempDir(), 120, 40, True)
+	tr.listed(3)
+	tr.to('6', "no answer", shows(offlineLine))
+	tr.press(engine.KeyDown) // Sound, under Intro
+	h.mu.Lock()
+	h.arcade = nil
+	h.mu.Unlock()
+	tr.f.t += reread
+	tr.until("the profile", func(string) bool { return tr.f.profile.ok })
+	if rows := tr.f.youRows(); rows[0] != "plan" {
+		t.Fatalf("wanted Plan back, got %q", rows)
+	}
+	tr.press(engine.KeyRight)
+	if !tr.f.mute || tr.f.introSet() != "full" {
+		t.Errorf("Right on Sound once Plan came: wanted the sound off and the intro kept, got mute %v, intro %q", tr.f.mute, tr.f.introSet())
+	}
+
+	// On a row that went, the nearest: Plan's is Intro, and Sign out's Sound.
+	h = aDay()
+	hold = make(chan struct{})
+	h.hold, h.arcade = hold, arcade.ErrUnreachable
+	tr = open(t, h, t.TempDir(), 120, 40, True)
+	tr.listed(3)
+	tr.to('6', "You", shows("Sign out")) // on Plan, the first
+	close(hold)
+	tr.until("no answer", shows(offlineLine))
+	if on := tr.f.youOn(tr.f.youRows()); on != "intro" {
+		t.Errorf("on Plan as it went: wanted Intro, got %q", on)
+	}
+	h = aDay()
+	tr = open(t, h, t.TempDir(), 120, 40, True)
+	tr.listed(3)
+	tr.to('6', "You", shows("Sign out"))
+	for range 3 {
+		tr.press(engine.KeyDown)
+	}
+	if on := tr.f.youOn(tr.f.youRows()); on != "signout" {
+		t.Fatalf("wanted the Sign out row, got %q", on)
+	}
+	h.mu.Lock()
+	h.arcade = &arcade.Error{Kind: "session", Words: "Not signed in."}
+	h.mu.Unlock()
+	tr.f.t += reread
+	tr.until("a guest's floor", func(string) bool { return !tr.f.signedIn })
+	if on := tr.f.youOn(tr.f.youRows()); on != "sound" {
+		t.Errorf("on Sign out as the session ended: wanted Sound, got %q", on)
+	}
 }
 
 // A sign-in started on You comes back to You, whatever page an earlier one started from.

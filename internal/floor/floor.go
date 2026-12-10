@@ -300,6 +300,7 @@ func New(t Tty1, c Config) *Floor {
 	s := load(c.Dir)
 	f.setting = s.Intro
 	f.speaker, f.mute = c.Speaker, s.Sound == "off"
+	f.wake()
 	f.setRows(t.Home(), s)
 	f.sit()
 	f.said = f.refused
@@ -777,8 +778,8 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 				f.cue("zoom")
 			}
 			continue
-		case e.Key == 'm' || e.Key == 'M':
-			f.toggleSound() // a field focused has every key, so M is typed there
+		case (e.Key == 'm' || e.Key == 'M') && f.field == nil:
+			f.toggleSound() // a field focused takes M as a letter, or drops it while too small
 			continue
 		case held:
 			continue
