@@ -10,6 +10,7 @@ import (
 	"image/gif"
 	"image/png"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -166,6 +167,14 @@ type house struct {
 	arcade   error // what every arcade call answers, if set
 	bring    func(ctx context.Context, game string, progress func(done, of int64)) error
 	asked    []string
+
+	profile arcade.Profile // the player's own, but for the handle and the mark
+	present int            // how many are in the arcade
+	card    *arcade.Card   // nil answers as an arcade from before the card
+	counter arcade.Counter
+	refuse  map[string]error // what a change answers, by its call's name, if set
+	ticket  bool             // a right code finds no account, and a handle is to be picked
+	hold    chan struct{}    // if set, the next profile asked is answered once it is closed
 }
 
 func (h *house) note(s string) {
@@ -219,10 +228,136 @@ func (h *house) Picture(_ context.Context, game string) ([]byte, error) {
 	}
 	return nil, fetch.ErrUnreachable
 }
-func (h *house) Player() (string, bool) { return h.handle, h.handle != "" }
-func (h *house) Mark(context.Context) (string, error) {
-	h.note("mark")
-	return h.mark, h.arcade
+func (h *house) Player() (string, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.handle, h.handle != ""
+}
+func (h *house) Profile(ctx context.Context) (arcade.Profile, error) {
+	h.note("profile")
+	h.mu.Lock()
+	p := h.profile
+	p.Handle, p.Mark = h.handle, arcade.Symbol(h.mark)
+	hold, err := h.hold, h.arcade
+	h.hold = nil
+	h.mu.Unlock()
+	if hold != nil {
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return arcade.Profile{}, ctx.Err()
+		}
+	}
+	return p, err
+}
+func (h *house) Who(context.Context) ([]arcade.Present, error) {
+	h.note("who")
+	return make([]arcade.Present, h.present), h.arcade
+}
+func (h *house) Card(context.Context) (arcade.Card, error) {
+	h.note("card")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.card == nil {
+		return arcade.Card{}, arcade.ErrNoCall
+	}
+	c := *h.card
+	c.Boxes = slices.Clone(c.Boxes)
+	return c, h.arcade
+}
+func (h *house) Counter(context.Context) (arcade.Counter, error) {
+	h.note("counter")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	c := h.counter
+	c.Prizes, c.Uses, c.Defaults = slices.Clone(c.Prizes), maps.Clone(c.Uses), maps.Clone(c.Defaults)
+	return c, h.arcade
+}
+
+// change notes a call that changes something, and returns what it is set to answer.
+func (h *house) change(call string) error {
+	h.note(call)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if err, ok := h.refuse[strings.Fields(call)[0]]; ok {
+		return err
+	}
+	return h.arcade
+}
+func (h *house) SetCardOff(_ context.Context, off bool) error {
+	err := h.change(fmt.Sprint("cardoff ", off))
+	if err == nil {
+		h.mu.Lock()
+		h.card.Off = off
+		h.mu.Unlock()
+	}
+	return err
+}
+func (h *house) Redeem(_ context.Context, kind, name string, price int) (int, error) {
+	if err := h.change(fmt.Sprintf("redeem %s %s %d", kind, name, price)); err != nil {
+		return 0, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.counter.Tickets -= price
+	for i, p := range h.counter.Prizes {
+		if p.Kind == kind && p.Name == name {
+			h.counter.Prizes[i].Yours = true
+		}
+	}
+	return h.counter.Tickets, nil
+}
+func (h *house) Use(_ context.Context, kind, name string) error {
+	err := h.change("use " + kind + " " + name)
+	if err == nil {
+		h.mu.Lock()
+		h.counter.Uses[kind] = name
+		for _, p := range h.counter.Prizes {
+			if kind == "mark" && p.Name == name {
+				h.mark = string(p.Shows)
+			}
+		}
+		h.mu.Unlock()
+	}
+	return err
+}
+func (h *house) SetPlan(_ context.Context, plan string) error {
+	err := h.change("plan " + plan)
+	if err == nil {
+		h.mu.Lock()
+		h.profile.Plan = strings.TrimSpace(plan)
+		h.mu.Unlock()
+	}
+	return err
+}
+func (h *house) Login(_ context.Context, email string) error { return h.change("login " + email) }
+func (h *house) Code(_ context.Context, email, code string) (bool, error) {
+	if err := h.change("code " + email + " " + code); err != nil {
+		return false, err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ticket {
+		return true, nil
+	}
+	h.handle = "ada"
+	return false, nil
+}
+func (h *house) Create(_ context.Context, handle string) error {
+	if err := h.change("create " + handle); err != nil {
+		return err
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.handle = handle
+	return nil
+}
+func (h *house) Logout(context.Context) (string, error) {
+	h.note("logout")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.handle = ""
+	return "Signed out.", nil
 }
 func (h *house) Stamps(context.Context) (arcade.Stamps, error) {
 	h.note("stamps")
@@ -279,6 +414,18 @@ func open(t *testing.T, h *house, dir string, w, ht int, c Colours) *trip {
 	return &trip{t: t, f: f, kb: engine.NewKeyboard(), fb: fb}
 }
 
+// Resize gives the floor and its frame another size, and draws a frame at it.
+func (tr *trip) Resize(w, h int) {
+	tr.t.Helper()
+	fb, err := engine.NewFrameBuffer(w, h)
+	if err != nil {
+		tr.t.Fatal(err)
+	}
+	tr.fb = fb
+	tr.f.Resize(w, h)
+	tr.frame()
+}
+
 // frame runs one frame of the floor, with the keys pressed since the last.
 func (tr *trip) frame() error {
 	err := tr.f.Update(1.0/60, tr.kb.Input())
@@ -313,6 +460,16 @@ func (tr *trip) until(what string, ok func(screen string) bool) string {
 	}
 	tr.t.Fatalf("waited 5 s for %s, and the floor showed\n%s", what, tr.fb.String())
 	return ""
+}
+
+// started runs frames until the floor ends to start a game, for 5 s at most: a game comes home
+// off the frames, however long that takes.
+func (tr *trip) started() {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if err := tr.frame(); errors.Is(err, engine.ErrQuit) {
+			return
+		}
+	}
 }
 
 // listed runs frames until the list has come in, n games long.
@@ -374,11 +531,7 @@ func TestAGameComingHomeSaysSoAndEscStopsIt(t *testing.T) {
 	tr.press(engine.KeyEnter)
 	<-asked
 	carry <- nil
-	for range 10 {
-		if err := tr.frame(); errors.Is(err, engine.ErrQuit) {
-			break
-		}
-	}
+	tr.started()
 	if tr.f.Play() != "putt" {
 		t.Errorf("wanted putt started once home, got %q", tr.f.Play())
 	}
@@ -455,11 +608,16 @@ func TestScoresAreAPlayersAndAskedOfTheGamesDrawn(t *testing.T) {
 	guest := &house{list: three()}
 	tr := open(t, guest, t.TempDir(), 80, 24, True)
 	screen := tr.until("the list", shows("putt(6)"))
-	if guest.count("mark")+guest.count("stamps")+guest.count("scores") != 0 || strings.Contains(screen, "best") {
+	if guest.count("profile")+guest.count("stamps")+guest.count("scores") != 0 || strings.Contains(screen, "best") {
 		t.Errorf("a guest's floor asked %v and showed\n%s", guest.asked, screen)
 	}
-	if !strings.Contains(strings.Split(screen, "\n")[1], "wed 9 dec") {
-		t.Errorf("wanted the arcade's day in a guest's header, got\n%s", screen)
+	// At 80 columns a guest's way in takes the day's place; wider, both show.
+	if head := strings.Split(screen, "\n")[1]; !strings.HasSuffix(head, "S sign in") || strings.Contains(head, "dec") {
+		t.Errorf("wanted the way in at the end of a guest's header, got\n%s", screen)
+	}
+	tr.Resize(120, 40)
+	if head := strings.Split(tr.fb.String(), "\n")[1]; !strings.Contains(head, "wed 9 dec   S sign in") {
+		t.Errorf("wanted the arcade's day and the way in in a guest's header at 120, got\n%s", tr.fb.String())
 	}
 
 	var rows []Row
@@ -471,12 +629,18 @@ func TestScoresAreAPlayersAndAskedOfTheGamesDrawn(t *testing.T) {
 		"putt":      {Day: "2026-12-09", Board: []arcade.Placing{{Rank: 1, Handle: "ana", Score: 31}}},
 	}}
 	tr = open(t, player, t.TempDir(), 80, 24, True)
-	screen = tr.until("the scores", shows("best 12"))
-	for _, want := range []string{"ada ★", "wed 9 dec", "yours 30"} {
+	screen = tr.until("the scores", func(s string) bool { return strings.Contains(s, "best 12") && tr.f.mark != "" })
+	// At 80 columns the mark gives way to the six tabs; at 120 it shows.
+	for _, want := range []string{"wed 9 dec   ada\n", "yours 30"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("wanted %q, got\n%s", want, screen)
 		}
 	}
+	tr.Resize(120, 40)
+	if !strings.Contains(tr.fb.String(), "wed 9 dec   ada ★\n") {
+		t.Errorf("wanted the mark at 120 columns, got\n%s", tr.fb.String())
+	}
+	tr.Resize(80, 24)
 	// At 80 by 24 one column shows the game faced and the next: the rest are not asked about.
 	if n := player.count("scores"); n == 0 || n >= len(rows) {
 		t.Errorf("wanted the boards of the games drawn alone, got %v", player.asked)
@@ -493,8 +657,8 @@ func TestScoresAreAPlayersAndAskedOfTheGamesDrawn(t *testing.T) {
 	before := player.times("scores breakshot")
 	tr.f.Back("breakshot", nil)
 	tr.until("the board again", func(string) bool { return player.times("scores breakshot") > before && player.count("stamps") == 2 })
-	if player.count("stamps") != 2 || player.count("mark") != 1 {
-		t.Errorf("wanted the stamps asked again after a game and the mark once, got %v", player.asked)
+	if player.count("stamps") != 2 || player.count("profile") != 1 {
+		t.Errorf("wanted the stamps asked again after a game and the profile once, got %v", player.asked)
 	}
 }
 
@@ -539,7 +703,7 @@ func TestTheArcadesDayTurnsOverOnAnOpenFloor(t *testing.T) {
 func TestAnEndedSessionShowsAGuestsFloor(t *testing.T) {
 	h := &house{list: three(), handle: "ada", arcade: &arcade.Error{Kind: "session", Words: "not signed in"}}
 	tr := open(t, h, t.TempDir(), 120, 40, True)
-	screen := tr.until("the asking", func(string) bool { return h.count("mark") > 0 && h.count("stamps") > 0 })
+	screen := tr.until("the asking", func(string) bool { return h.count("profile") > 0 && h.count("stamps") > 0 })
 	if strings.Contains(screen, "ada") || strings.Contains(screen, "did not answer") {
 		t.Errorf("wanted a guest's floor and no complaint, got\n%s", screen)
 	}
@@ -550,7 +714,7 @@ func TestSigningOutInAGameLeavesAGuestsFloor(t *testing.T) {
 	h := &house{list: three(), handle: "ada", mark: "★", boards: map[string]arcade.Board{
 		"breakshot": {Day: "2026-12-09", Board: []arcade.Placing{{Rank: 1, Handle: "ana", Score: 12}}},
 	}, stamps: stampsOf(t, `{"has": {"breakshot": ["played"]}, "yours": [{"game": "breakshot", "stamp": "played"}]}`)}
-	tr := open(t, h, t.TempDir(), 80, 24, True)
+	tr := open(t, h, t.TempDir(), 120, 40, True)
 	tr.until("the player's floor", func(s string) bool {
 		return strings.Contains(s, "best 12") && strings.Contains(s, "ada ★") && strings.Contains(s, "●")
 	})

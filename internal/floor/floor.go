@@ -1,6 +1,7 @@
 // Package floor is what tty1 shows when it runs alone in a terminal: a wall of screens, one a
-// game, to walk, start one from and come back to. tty1 hands it what it knows through Tty1. The
-// floor imports what decides an install, never the reverse, and changes nothing of it.
+// game, to walk, start one from and come back to, and five pages more of the player's day at the
+// arcade. tty1 hands it what it knows through Tty1. The floor imports what decides an install,
+// never the reverse, and changes nothing of it.
 package floor
 
 import (
@@ -18,6 +19,7 @@ import (
 	"glonk.dev/widget"
 
 	"usr.games/tty1/internal/arcade"
+	"usr.games/tty1/internal/words"
 )
 
 // The words a player reads.
@@ -28,6 +30,8 @@ const (
 	newLine      = "New on the floor: %s."
 	tooSmallLine = "Make the window larger: the floor needs 60 by 16 cells."
 	offlineLine  = "The arcade did not answer. The games here still play."
+	guestLine    = "Playing as a guest. Press S to sign in and keep your scores."
+	endedLine    = "Your session ended. Press S to sign in again."
 	chipWord     = " Enter "
 	playWord     = "play"
 )
@@ -36,8 +40,11 @@ const (
 var keys = [][2]string{
 	{"Arrows, h j k l", "choose a game"},
 	{"Enter", "play it"},
+	{"Tab, Shift+Tab", "change page"},
+	{"1 to 6", "a page"},
 	{"+ -", "zoom"},
-	{"Esc", "stop bringing a game home"},
+	{"S", "sign in"},
+	{"Esc", "back a step, then Games"},
 	{"Q", "quit"},
 }
 
@@ -80,12 +87,36 @@ type Tty1 interface {
 	Picture(ctx context.Context, game string) ([]byte, error)
 	// Player returns the handle of the player signed in, if one is.
 	Player() (handle string, signedIn bool)
-	// Mark returns the mark the player signed in uses, if any.
-	Mark(ctx context.Context) (string, error)
+	// Profile returns the profile of the player signed in, which carries their mark.
+	Profile(ctx context.Context) (arcade.Profile, error)
 	// Stamps returns the stamps of the player signed in.
 	Stamps(ctx context.Context) (arcade.Stamps, error)
 	// Scores returns today's board of a game.
 	Scores(ctx context.Context, game string) (arcade.Board, error)
+	// Who returns the players in the arcade now.
+	Who(ctx context.Context) ([]arcade.Present, error)
+	// Card returns this week's card.
+	Card(ctx context.Context) (arcade.Card, error)
+	// SetCardOff turns the player's card off, or on again.
+	SetCardOff(ctx context.Context, off bool) error
+	// Counter returns the prize counter.
+	Counter(ctx context.Context) (arcade.Counter, error)
+	// Redeem trades tickets for a prize at the price the player saw, and returns the tickets left.
+	Redeem(ctx context.Context, kind, name string, price int) (int, error)
+	// Use has the player use a prize of theirs, or the default of its kind.
+	Use(ctx context.Context, kind, name string) error
+	// SetPlan sets the player's plan; an empty one clears it.
+	SetPlan(ctx context.Context, plan string) error
+	// Login has the arcade mail a code to email.
+	Login(ctx context.Context, email string) error
+	// Code signs in with the code mailed to email and keeps the session as tty1 login does, or
+	// for an email with no account says a handle is to be picked.
+	Code(ctx context.Context, email, code string) (pick bool, err error)
+	// Create makes the account Code found none for, with handle, and keeps its session.
+	Create(ctx context.Context, handle string) error
+	// Logout signs the player out here and at the arcade as tty1 logout does, and returns what
+	// tty1 logout says of it.
+	Logout(ctx context.Context) (string, error)
 	// Bring brings a game home, the way tty1 install does, telling progress how much of its
 	// download has come once the download starts.
 	Bring(ctx context.Context, game string, progress func(done, of int64)) error
@@ -96,14 +127,18 @@ type Config struct {
 	Dir     string // tty1's folder
 	Now     func() time.Time
 	Colours Colours
+	// Elsewhere is the relay TTY1_RELAY names, where it is not the arcade's own: the sign-in says
+	// where the email and the code go, as tty1 login does.
+	Elsewhere string
 }
 
 // Floor is the floor, an engine.Game that Run drives.
 type Floor struct {
-	tty1    Tty1
-	dir     string
-	now     func() time.Time
-	colours Colours
+	tty1      Tty1
+	dir       string
+	now       func() time.Time
+	colours   Colours
+	elsewhere string
 
 	w, h int
 	t    float64 // seconds of the floor's frames
@@ -131,13 +166,17 @@ type Floor struct {
 
 	play string // the game Enter chose to start
 
+	pages
+
 	ctx     context.Context
 	end     context.CancelFunc
 	wg      sync.WaitGroup
 	answers chan func()
 	calls   chan struct{}
-	drawn   []int // the tiles the last frame drew
+	drawn   []int // the tiles whose pictures the last frame drew
+	showing []int // the tiles whose day the last frame showed
 	opened  bool  // a frame has been drawn
+	gen     int   // the player's session, counted, so that an answer for one before is dropped
 	g       geo
 }
 
@@ -148,8 +187,12 @@ type tile struct {
 	read        bool           // its kept picture has been asked for since it was last dropped
 	had         bool           // a picture of it has been shown, so one read again does not warm in
 	best, yours string
-	dayAt       float64 // when today's board arrived; -1 for none
-	asked       bool    // today's board has been asked for
+	board       []arcade.Placing // today's best, in order
+	you         *arcade.Placing  // the player's place, if they have one
+	dayAt       float64          // when today's board arrived; -1 for none
+	asked       bool             // today's board has been asked for
+	askedAt     float64          // when it was last asked for
+	asking      bool
 }
 
 // geo is where the last frame put things, for the motion over it.
@@ -170,7 +213,8 @@ type tileGeo struct {
 
 // New returns the floor with what is home, and starts asking for the rest.
 func New(t Tty1, c Config) *Floor {
-	f := &Floor{tty1: t, dir: c.Dir, now: c.Now, colours: c.Colours, moveAt: -99, slideAt: -99}
+	f := &Floor{tty1: t, dir: c.Dir, now: c.Now, colours: c.Colours, elsewhere: c.Elsewhere, moveAt: -99, slideAt: -99}
+	f.pages = newPages()
 	f.ctx, f.end = context.WithCancel(context.Background())
 	f.answers = make(chan func(), 64)
 	f.calls = make(chan struct{}, atOnce)
@@ -192,22 +236,29 @@ func (f *Floor) Play() string { return f.play }
 // player's day there is asked again. err is why it could not be started, if it could not.
 func (f *Floor) Back(game string, err error) {
 	f.play, f.moveAt = "", f.t
+	f.backGame, f.backAt = game, f.t
 	if err != nil {
 		f.said = err.Error()
 	}
 	f.lighten()
 	// Starting a game may have found the session ended.
-	was := f.signedIn
+	was, before := f.signedIn, f.handle
 	f.handle, f.signedIn = f.tty1.Player()
 	if !f.signedIn {
+		if was && f.said == "" {
+			f.said = endedLine
+		}
 		f.forget()
 		return
 	}
-	if !was {
+	if !was || f.handle != before {
+		f.forget() // nothing of another player's day, or a guest's, is this player's
 		f.askPlayer()
 		return
 	}
 	f.askStamps()
+	// A run may have punched a box and won tickets: what shows them is read again when it shows.
+	f.card.stale, f.counter.stale, f.profile.stale = true, true, true
 	for i := range f.tiles {
 		if f.tiles[i].Name == game {
 			f.askScores(i)
@@ -300,6 +351,9 @@ func (f *Floor) setRows(rows []Row, s state) {
 // read from what is kept, off the frames, and one not drawn is dropped. Before the first frame
 // the pictures it will draw are read at once, so that the floor opens with them.
 func (f *Floor) see() {
+	if f.page != pgGames && f.page != pgBoards {
+		return // a page with no pictures keeps what the Wall held, for the way back
+	}
 	drawn := map[int]bool{}
 	if l := f.wall(); !l.words { // a window too small is in words too
 		if f.opened {
@@ -308,8 +362,8 @@ func (f *Floor) see() {
 			}
 		} else {
 			fr := f.slideRow(l)
-			for i := range f.tiles {
-				_, drawn[i] = l.at(i, fr)
+			for p, i := range f.view() {
+				_, drawn[i] = l.at(p, fr)
 			}
 		}
 	}
@@ -395,25 +449,19 @@ func (f *Floor) listed(rows []Row, err error) {
 	_ = s.save(f.dir)
 }
 
-// askPlayer asks the arcade for the signed-in player's mark and stamps.
+// askPlayer asks the arcade for the signed-in player's profile, which carries their mark, and
+// their stamps.
 func (f *Floor) askPlayer() {
 	if !f.signedIn {
 		return
 	}
-	f.call(func(ctx context.Context) func() {
-		mark, err := f.tty1.Mark(ctx)
-		return func() {
-			if f.answered(err) {
-				f.mark = mark
-			}
-		}
-	})
+	f.askProfile()
 	f.askStamps()
 }
 
 // askStamps asks the arcade for the player's stamps, for every game at once.
 func (f *Floor) askStamps() {
-	f.call(func(ctx context.Context) func() {
+	f.askArcade(func(ctx context.Context) func() {
 		s, err := f.tty1.Stamps(ctx)
 		return func() {
 			if f.answered(err) {
@@ -426,23 +474,28 @@ func (f *Floor) askStamps() {
 // askScores asks for today's board of tile i, which the floor asks for once a game has been
 // drawn, so the arcade is asked about the games a player looks at.
 func (f *Floor) askScores(i int) {
-	f.tiles[i].asked = true
-	name := f.tiles[i].Name
-	f.call(func(ctx context.Context) func() {
+	t := &f.tiles[i]
+	t.asked, t.asking, t.askedAt = true, true, f.t
+	name := t.Name
+	f.askArcade(func(ctx context.Context) func() {
 		b, err := f.tty1.Scores(ctx, name)
 		return func() {
-			if !f.answered(err) {
-				return
-			}
+			ok := f.answered(err)
 			for i := range f.tiles {
-				if t := &f.tiles[i]; t.Name == name {
-					t.best, t.yours, t.dayAt = "", "", f.t
-					if len(b.Board) > 0 {
-						t.best, t.yours = fmt.Sprint(b.Board[0].Score), "-"
-					}
-					if b.You != nil {
-						t.yours = fmt.Sprint(b.You.Score)
-					}
+				t := &f.tiles[i]
+				if t.Name != name {
+					continue
+				}
+				t.asking = false
+				if !ok {
+					continue
+				}
+				t.best, t.yours, t.dayAt, t.board, t.you = "", "", f.t, b.Board, b.You
+				if len(b.Board) > 0 {
+					t.best, t.yours = fmt.Sprint(b.Board[0].Score), "-"
+				}
+				if b.You != nil {
+					t.yours = fmt.Sprint(b.You.Score)
 				}
 			}
 		}
@@ -456,7 +509,7 @@ func (f *Floor) answered(err error) bool {
 		return false
 	}
 	if arcade.Kind(err) == "session" {
-		f.signedIn = false
+		f.signedIn, f.said = false, endedLine
 		f.forget()
 		return false
 	}
@@ -465,12 +518,17 @@ func (f *Floor) answered(err error) bool {
 	return err == nil
 }
 
-// forget drops a player's day, for a guest's floor.
+// forget drops a player's day, for a guest's floor; what was asked for them is dropped as it comes.
 func (f *Floor) forget() {
+	f.gen++
 	f.mark, f.stamps, f.noArcade = "", arcade.Stamps{}, false
 	for i := range f.tiles {
 		t := &f.tiles[i]
-		t.best, t.yours, t.dayAt, t.asked = "", "", -1, false
+		t.best, t.yours, t.dayAt, t.asked, t.asking, t.board, t.you = "", "", -1, false, false, nil, nil
+	}
+	f.dropAnswers()
+	if f.field != nil && f.fieldFor != "email" && f.fieldFor != "code" && f.fieldFor != "handle" {
+		f.field, f.fieldFor = nil, ""
 	}
 }
 
@@ -499,20 +557,23 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 		// day's.
 		f.lighten()
 		for i := range f.tiles {
-			f.tiles[i].asked, f.tiles[i].best, f.tiles[i].yours = false, "", ""
+			t := &f.tiles[i]
+			t.asked, t.best, t.yours, t.board, t.you = false, "", "", nil, nil
 		}
 		f.stamps = arcade.Stamps{}
+		f.card.stale, f.counter.stale = true, true
 		if f.signedIn {
 			f.askStamps()
 		}
 	}
+	if f.page == pgBoards {
+		f.snap()
+	}
 	f.see()
-	if f.signedIn {
-		for _, i := range f.drawn {
-			if i < len(f.tiles) && !f.tiles[i].asked {
-				f.askScores(i)
-			}
-		}
+	f.need()
+	if f.field != nil && !f.tooSmall() {
+		f.updateField(in)
+		return nil // a field has every key but Esc
 	}
 	for _, e := range in.KeyEvents() {
 		if e.Action == engine.ActionRelease {
@@ -526,37 +587,60 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 			f.help = !press
 			continue
 		}
+		// A game being brought home holds the floor on it.
+		held := f.tooSmall() || f.bringing != ""
 		switch {
+		case e.Key == engine.KeyTab && !held:
+			d := 1
+			if e.Mods&engine.ModShift != 0 {
+				d = len(pageNames) - 1
+			}
+			f.setPage((f.page+d)%len(pageNames), e.Action == engine.ActionRepeat)
+			continue
 		case !press:
 		case e.Key == 'q' || e.Key == 'Q':
 			return engine.ErrQuit
 		case e.Key == '?':
 			f.help = true
 			continue
-		case e.Key == engine.KeyEscape && f.bringing != "":
-			f.stop()
+		case e.Key == engine.KeyEscape:
+			f.escape()
 			continue
-		case e.Key == '+' || e.Key == '=' || e.Key == '-':
+		case (e.Key == '+' || e.Key == '=' || e.Key == '-') && (f.page == pgGames || f.page == pgBoards):
 			cols := f.wall().cols - 1 // in: fewer, larger pictures
 			if e.Key == '-' {
 				cols += 2
 			}
 			f.cols = max(1, min(mostCols, cols))
 			continue
+		case held:
+			continue
+		case e.Key >= '1' && e.Key <= '6':
+			f.setPage(int(e.Key-'1'), false)
+			continue
+		case (e.Key == 's' || e.Key == 'S') && !f.signedIn:
+			f.startSignIn()
+			return nil // the rest of this frame's keys are not the field's
 		}
-		// A game being brought home holds the cursor on it.
-		if f.tooSmall() || f.bringing != "" || len(f.tiles) == 0 {
+		if held {
 			continue
 		}
-		if e.Key == engine.KeyEnter && press {
-			if f.enter() {
-				return engine.ErrQuit
-			}
-			continue
+		f.keyPage(e.Key, press)
+		if f.play != "" {
+			return engine.ErrQuit // home and current: it starts
 		}
-		f.walk(e.Key)
+		if f.field != nil {
+			return nil // the rest of this frame's keys are not the field's
+		}
 	}
 	return nil
+}
+
+// enterPlay is Enter on a game: it starts, or comes home first.
+func (f *Floor) enterPlay() {
+	if len(f.tiles) > 0 {
+		f.enter()
+	}
 }
 
 // enter starts the game faced, or if it is not home and current, brings it home first.
@@ -605,37 +689,44 @@ func (f *Floor) brought(name string, ctx context.Context, err error) {
 	f.stop()
 }
 
-// walk moves the cursor over the tiles in reading order; Up and Down keep the column.
+// walk moves the cursor over the page's tiles in reading order; Up and Down keep the column.
 func (f *Floor) walk(k engine.Key) {
-	cols, n := f.wall().cols, len(f.tiles)
+	v := f.view()
+	cols, n, at := f.wall().cols, len(v), f.pos(v)
 	switch k {
 	case engine.KeyLeft, 'h':
-		f.moveTo(f.sel - 1)
+		f.moveTo(at - 1)
 	case engine.KeyRight, 'l':
-		f.moveTo(f.sel + 1)
+		f.moveTo(at + 1)
 	case engine.KeyUp, 'k':
-		if f.sel-cols >= 0 {
-			f.moveTo(f.sel - cols)
+		if at-cols >= 0 {
+			f.moveTo(at - cols)
 		}
 	case engine.KeyDown, 'j':
-		if f.sel+cols < n {
-			f.moveTo(f.sel + cols)
-		} else if (f.sel/cols+1)*cols < n {
+		if at+cols < n {
+			f.moveTo(at + cols)
+		} else if (at/cols+1)*cols < n {
 			f.moveTo(n - 1) // the last tile of a short row
 		}
 	}
 }
 
-// moveTo puts the cursor on tile i, and slides the wall if that is another row.
-func (f *Floor) moveTo(i int) {
-	i = max(0, min(len(f.tiles)-1, i))
-	if i == f.sel {
+// moveTo puts the cursor on the tile at place p of the page's view, and slides the wall if that
+// is another row.
+func (f *Floor) moveTo(p int) {
+	v := f.view()
+	if len(v) == 0 {
 		return
 	}
-	if l := f.wall(); i/l.cols != f.sel/l.cols {
+	p = max(0, min(len(v)-1, p))
+	at := f.pos(v)
+	if v[p] == f.sel {
+		return
+	}
+	if l := f.wall(); p/l.cols != at/l.cols {
 		f.slideFrom, f.slideAt = f.slideRow(l), f.t
 	}
-	f.sel, f.moveAt = i, f.t
+	f.sel, f.moveAt = v[p], f.t
 }
 
 // Draw draws the floor, or under its least size the line that asks for a larger window.
@@ -651,10 +742,16 @@ func (f *Floor) Draw(fb *engine.FrameBuffer) {
 		f.voice(fb)
 		return
 	}
-	f.drawWall(fb)
-	if f.colours != None {
-		f.animate(fb) // no motion without colour: a mix has no voice there
+	switch {
+	case f.page == pgGames || f.page == pgBoards && f.wallShown(pgBoards) && len(f.view()) > 0:
+		f.drawWall(fb)
+		if f.colours != None {
+			f.animate(fb) // no motion without colour: a mix has no voice there
+		}
+	default:
+		f.drawPage(fb)
 	}
+	f.arrive(fb)
 	f.drawNote(fb)
 	if f.help {
 		f.drawHelp(fb)
@@ -703,42 +800,73 @@ func (f *Floor) drawNote(fb *engine.FrameBuffer) {
 // drawHeader is the one row: the sign, the page, and at the right the arcade's day and the
 // player with their mark. Short of room the mark gives way first, then the day.
 func (f *Floor) drawHeader(fb *engine.FrameBuffer, x0, m, y int) {
+	fb.FillRect(0, y, f.w, 1, cell(glass))
 	say(fb, x0, y, signText, plain)
-	const tab = "[Games]"
-	x := max((f.w-len(tab))/2, x0+len(signText)+3)
-	x = say(fb, x, y, "[", plain)
-	x = say(fb, x, y, "Games", bright)
-	end := say(fb, x, y, "]", plain)
-	date := strings.ToLower(f.now().UTC().Format("Mon 2 Jan"))
-	tries := [][2]string{{date, ""}}
-	if f.signedIn {
-		me := f.handle
-		if f.mark != "" {
-			me += " " + f.mark
+	n := 2 // the brackets
+	for i, p := range pageNames {
+		if i > 0 {
+			n += 2
 		}
-		tries = [][2]string{{date, me}, {date, f.handle}, {"", f.handle}}
+		n += len(p)
+	}
+	x := max((f.w-n)/2, x0+len(signText)+3)
+	for i, p := range pageNames {
+		if i > 0 {
+			x += 2
+		}
+		if i == f.page {
+			x = say(fb, x, y, "[", plain)
+			x = say(fb, x, y, p, bright)
+			x = say(fb, x, y, "]", plain)
+		} else {
+			x = say(fb, x, y, p, dim)
+		}
+	}
+	end := x
+	// A guest's right end asks them in; a player's is the date and their handle with its mark.
+	date := strings.ToLower(f.now().UTC().Format("Mon 2 Jan"))
+	type right struct{ date, key, who string }
+	tries := []right{{date, "S", "sign in"}, {"", "S", "sign in"}}
+	if f.signedIn {
+		tries = []right{{date, "", words.Marked(f.handle, arcade.Symbol(f.mark))}, {date, "", f.handle}, {"", "", f.handle}}
 	}
 	for _, r := range tries {
-		w := engine.TextWidth(r[1])
-		if r[0] != "" && r[1] != "" {
-			w += 3
+		w := engine.TextWidth(r.who)
+		if r.key != "" {
+			w += len(r.key) + 1
 		}
-		w += len(r[0])
+		if r.date != "" {
+			w += len(r.date) + 3
+		}
 		rx := x0 + m - w
 		if rx < end+3 {
 			continue
 		}
-		if r[0] != "" {
-			rx = say(fb, rx, y, r[0], dim) + 3
+		if r.date != "" {
+			rx = say(fb, rx, y, r.date, dim) + 3
 		}
-		say(fb, rx, y, r[1], bright)
+		if r.key != "" {
+			rx = say(fb, rx, y, r.key, bright) + 1
+			say(fb, rx, y, r.who, dim)
+			return
+		}
+		say(fb, rx, y, r.who, bright)
 		return
 	}
 }
 
-// foot is the keys under the wall.
-func (f *Floor) foot() [][2]string {
-	pairs := [][2]string{{"←↑↓→", "walk"}, {"+-", "zoom"}, {"?", "keys"}, {"Q", "quit"}}
+// foot is the keys under the wall: on Games, and on Boards, where Enter is in the foot when the
+// key has no room beside a board.
+func (f *Floor) foot(l lay) [][2]string {
+	pairs := [][2]string{kAll, kZoom, kTab, kHelp, kQuit}
+	if f.page == pgBoards {
+		if l.cols == 1 {
+			pairs[0] = kWalk
+		}
+		if l.th < 14 && f.bringing == "" { // Enter is held while a game comes home
+			pairs = slices.Insert(pairs, 2, kPlay)
+		}
+	}
 	if f.bringing != "" {
 		pairs = append([][2]string{{"Esc", "stop"}}, pairs...)
 	}

@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -42,7 +43,7 @@ func (a *App) Floor(ctx context.Context, screen engine.Config) int {
 	}
 	saved, terr := term.GetState(fd)
 
-	f := floor.New(&asked{a: a}, floor.Config{Dir: a.Shelf.Dir(), Now: a.Now, Colours: colours})
+	f := floor.New(&asked{a: a}, a.floorConfig(colours))
 	defer f.Close()
 	for {
 		if err := engine.Run(ctx, f, screen); err != nil {
@@ -121,6 +122,15 @@ func (a *App) env(name string) string {
 	return ""
 }
 
+// floorConfig is what the floor is told of this tty1.
+func (a *App) floorConfig(colours floor.Colours) floor.Config {
+	c := floor.Config{Dir: a.Shelf.Dir(), Now: a.Now, Colours: colours}
+	if a.Relay != arcade.Relay {
+		c.Elsewhere = a.Relay // the email and the code go wherever TTY1_RELAY says, which a player should see
+	}
+	return c
+}
+
 // asked is tty1 as the floor asks it things. Nothing it does prints: the floor holds the terminal.
 type asked struct {
 	a *App
@@ -129,6 +139,7 @@ type asked struct {
 	session arcade.Session
 	games   []fetch.Game // the list, as Listed last read it
 	all     []fetch.Row
+	ticket  string // what a right code gave an email with no account, to pick a handle with
 }
 
 // Home returns the games installed, each row of a program that has rows.
@@ -215,19 +226,132 @@ func (s *asked) signed() (arcade.Session, arcade.Client) {
 	return s.session, s.a.client(s.session.Relay)
 }
 
-// ended forgets a session the arcade says has ended, as every command does.
+// ended forgets a session the arcade says has ended, as every command does, and puts what a call
+// came to in the words the floor shows: the arcade's refusal cleaned into a sentence with its kind
+// kept, no answer as it is, and anything else as tty1 prints it.
 func (s *asked) ended(err error) error {
-	if arcade.Kind(err) == "session" {
+	k := arcade.Kind(err)
+	switch {
+	case err == nil:
+		return nil
+	case k == "session":
 		_ = arcade.Remove(s.a.Shelf.Session()) // the floor shows a guest's either way
+		return err
+	case k != "":
+		return &arcade.Error{Kind: k, Words: said(err)}
+	case errors.Is(err, arcade.ErrUnreachable), errors.Is(err, arcade.ErrNotAnswering), errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return err
 	}
-	return err
+	return errors.New(printed(err))
 }
 
-// Mark returns the mark on the player's profile.
-func (s *asked) Mark(ctx context.Context) (string, error) {
+// Profile returns the player's own profile, its plan cleaned as tty1 profile prints it.
+func (s *asked) Profile(ctx context.Context) (arcade.Profile, error) {
 	session, c := s.signed()
 	p, err := c.ProfileOf(ctx, session.Token, session.Handle)
-	return string(p.Mark), s.ended(err)
+	p.Plan = Clean(p.Plan)
+	return p, s.ended(err)
+}
+
+// Who returns the players in the arcade now.
+func (s *asked) Who(ctx context.Context) ([]arcade.Present, error) {
+	session, c := s.signed()
+	p, err := c.Who(ctx, session.Token)
+	return p, s.ended(err)
+}
+
+// Card returns this week's card, its words cleaned as tty1 card prints them.
+func (s *asked) Card(ctx context.Context) (arcade.Card, error) {
+	session, c := s.signed()
+	card, err := c.Card(ctx, session.Token)
+	for i := range card.Boxes {
+		card.Boxes[i].Game, card.Boxes[i].Stamp = Clean(card.Boxes[i].Game), Clean(card.Boxes[i].Stamp)
+	}
+	return card, s.ended(err)
+}
+
+// SetCardOff turns the player's card off, or on again, as tty1 card does.
+func (s *asked) SetCardOff(ctx context.Context, off bool) error {
+	session, c := s.signed()
+	return s.ended(c.SetCardOff(ctx, session.Token, off))
+}
+
+// Counter returns the prize counter.
+func (s *asked) Counter(ctx context.Context) (arcade.Counter, error) {
+	session, c := s.signed()
+	counter, err := c.Counter(ctx, session.Token)
+	return counter, s.ended(err)
+}
+
+// Redeem trades tickets for a prize at the price the player saw, as tty1 redeem does.
+func (s *asked) Redeem(ctx context.Context, kind, name string, price int) (int, error) {
+	session, c := s.signed()
+	left, err := c.Redeem(ctx, session.Token, kind, name, price)
+	return left, s.ended(err)
+}
+
+// Use has the player use a prize, as tty1 use does.
+func (s *asked) Use(ctx context.Context, kind, name string) error {
+	session, c := s.signed()
+	return s.ended(c.Use(ctx, session.Token, kind, name))
+}
+
+// SetPlan sets the player's plan, as tty1 plan does.
+func (s *asked) SetPlan(ctx context.Context, plan string) error {
+	session, c := s.signed()
+	return s.ended(c.SetPlan(ctx, session.Token, plan))
+}
+
+// Login has the arcade mail a code, as tty1 login does, at the relay tty1 is pointed at.
+func (s *asked) Login(ctx context.Context, email string) error {
+	if err := arcade.Check(s.a.Relay); err != nil {
+		return errors.New(printed(err))
+	}
+	return s.ended(s.a.client(s.a.Relay).Login(ctx, email))
+}
+
+// Code signs in with a code, keeping the session as tty1 login does, or keeps the ticket for a
+// handle to be picked with.
+func (s *asked) Code(ctx context.Context, email, code string) (bool, error) {
+	c := s.a.client(s.a.Relay)
+	signed, err := c.Code(ctx, email, code)
+	if err != nil {
+		return false, s.ended(err)
+	}
+	if signed.Ticket != "" {
+		s.mu.Lock()
+		s.ticket = signed.Ticket
+		s.mu.Unlock()
+		return true, nil
+	}
+	return false, s.ended(s.a.keep(ctx, c, signed))
+}
+
+// Create makes the account Code found none for, and keeps its session as tty1 login does.
+func (s *asked) Create(ctx context.Context, handle string) error {
+	s.mu.Lock()
+	ticket := s.ticket
+	s.mu.Unlock()
+	c := s.a.client(s.a.Relay)
+	signed, err := c.Create(ctx, ticket, handle)
+	if err != nil {
+		return s.ended(err)
+	}
+	s.mu.Lock()
+	s.ticket = ""
+	s.mu.Unlock()
+	return s.ended(s.a.keep(ctx, c, signed))
+}
+
+// Logout signs the player out here and at the arcade, as tty1 logout does, and returns what it
+// says of it, on one line.
+func (s *asked) Logout(ctx context.Context) (string, error) {
+	session, _ := s.signed()
+	said, err := s.a.signOut(ctx, session)
+	if err != nil {
+		return "", errors.New(printed(err))
+	}
+	return strings.ReplaceAll(said, "\n", " "), nil
 }
 
 // Stamps returns the player's stamps.

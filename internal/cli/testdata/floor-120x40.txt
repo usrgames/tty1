@@ -1,5 +1,5 @@
 
- #!/usr/games                                           [Games]                                       wed 9 dec   ada ★
+ #!/usr/games                          [Games]  Today  Boards  Card  Prizes  You                      wed 9 dec   ada ★
 
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
   ▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
@@ -36,5 +36,5 @@
 
 
 
- ←↑↓→ walk   +- zoom   ? keys   Q quit
+ ←↑↓→ walk   +- zoom   Tab pages   ? keys   Q quit
 

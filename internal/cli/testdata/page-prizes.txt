@@ -1,0 +1,172 @@
+ada at 80x24
+
+ #!/usr/games      Games  Today  Boards  Card  [Prizes]  You    wed 9 dec   ada
+
+  MARKS, beside your handle                              You have 120 tickets.
+    none     •       ♠
+    in use   20      40
+
+  TITLES, on your profile
+    none     night owl
+    in use   300
+
+  FELTS, for breakshot's table
+    green    blue
+    in use   400
+
+  CUES, for breakshot
+    maple    ebony
+    in use   1500
+
+
+
+
+ ←↑↓→ walk   Tab pages   ? keys   Q quit
+
+
+ada at 120x40
+
+ #!/usr/games                          Games  Today  Boards  Card  [Prizes]  You                      wed 9 dec   ada ★
+
+
+
+
+
+
+
+
+
+                      MARKS, beside your handle                              You have 120 tickets.
+                        none     •       ♠
+                        in use   20      40
+
+                      TITLES, on your profile
+                        none     night owl
+                        in use   300
+
+                      FELTS, for breakshot's table
+                        green    blue
+                        in use   400
+
+                      CUES, for breakshot
+                        maple    ebony
+                        in use   1500
+
+
+
+
+
+
+
+
+
+
+
+
+ ←↑↓→ walk   Tab pages   ? keys   Q quit
+
+
+ada at 60x16
+ #!/usr/games   Games  Today  Boards  Card  [Prizes]  You
+
+  MARKS, beside your handle          You have 120 tickets.
+    none     •       ♠
+    in use   20      40
+
+  TITLES, on your profile
+    none     night owl
+    in use   300
+
+  FELTS, for breakshot's table
+
+
+
+
+ ←↑↓→ walk   Tab pages   ? keys   Q quit
+
+a guest at 80x24
+
+ #!/usr/games      Games  Today  Boards  Card  [Prizes]  You          S sign in
+
+
+
+
+
+
+
+
+             Tickets from play, traded for marks, titles and looks.
+
+          Playing as a guest. Press S to sign in and keep your scores.
+
+
+
+
+
+
+
+
+
+ Tab pages   ? keys   Q quit
+
+
+a guest at 120x40
+
+ #!/usr/games                          Games  Today  Boards  Card  [Prizes]  You                  wed 9 dec   S sign in
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                 Tickets from play, traded for marks, titles and looks.
+
+                              Playing as a guest. Press S to sign in and keep your scores.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ Tab pages   ? keys   Q quit
+
+
+a guest at 60x16
+ #!/usr/games   Games  Today  Boards  Card  [Prizes]  You
+
+
+
+
+
+   Tickets from play, traded for marks, titles and looks.
+
+    Playing as a guest. Press S to sign in and keep your
+                          scores.
+
+
+
+
+
+ Tab pages   ? keys   Q quit
+
