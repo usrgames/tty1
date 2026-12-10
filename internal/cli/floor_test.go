@@ -801,8 +801,8 @@ func TestTheFloorNeverSignsInOverASessionKept(t *testing.T) {
 			"code":   func() error { _, err := s.Code(ctx, "player@example.com", "123456"); return err }(),
 			"create": s.Create(ctx, "bob"),
 		} {
-			if err == nil || err.Error() != printed(refused) {
-				t.Errorf("%s: %s = %v, want %q", c, call, err, printed(refused))
+			if !errors.Is(err, floor.ErrSeat) {
+				t.Errorf("%s: %s = %v, want it not sent", c, call, err)
 			}
 		}
 		if after, _ := os.ReadFile(path); !bytes.Equal(after, before) {
@@ -836,8 +836,8 @@ func TestTheFloorNeverSignsInOverASessionKept(t *testing.T) {
 			arcade(rw, r)
 		}
 	})
-	if _, err := s.Code(ctx, "player@example.com", "123456"); err == nil || err.Error() != words.Already("bob") {
-		t.Errorf("a code with a session kept meanwhile = %v, want %q", err, words.Already("bob"))
+	if _, err := s.Code(ctx, "player@example.com", "123456"); !errors.Is(err, floor.ErrSeat) {
+		t.Errorf("a code with a session kept meanwhile = %v, want it not kept", err)
 	}
 	if got, _ := w.session(); got != kept {
 		t.Errorf("the session kept = %+v, want bob's", got)
@@ -981,5 +981,76 @@ func TestTheFloorBecomesAnotherTerminalsPlayers(t *testing.T) {
 	defer f.mu.Unlock()
 	if slices.Contains(f.calls, "PUT /v2/plan") {
 		t.Errorf("wanted no plan set, got %v", f.calls)
+	}
+}
+
+// A command, a game's start and an account's deletion remove only the session they used: one
+// another terminal kept while the call was on its way stays, and each says what it always says.
+func TestACommandRemovesOnlyTheSessionItUsed(t *testing.T) {
+	for _, c := range []struct {
+		what, path  string
+		ended       bool // the arcade ends ada's session too, rather than answer it
+		run         func(w *world) (int, string, string)
+		status      int
+		out, errors string
+	}{
+		{"whoami", "/v2/whoami", true, func(w *world) (int, string, string) { return w.run("whoami") },
+			1, "", "The session ended, so no one is signed in now. tty1 login signs you in.\n"},
+		{"a game's start", "/v2/play", true, func(w *world) (int, string, string) { aGame(t, w); return w.run("run", "rustwake") },
+			0, " \n", "Your session ended, so rustwake plays as a guest. tty1 login signs you in again.\n"},
+		{"account delete, refused", "/v2/account", true, func(w *world) (int, string, string) { w.answers("ada"); return w.run("account", "delete") },
+			1, "This deletes the account ada at once, with every session of it.\nType ada to go on: ", "The session ended, so nothing was deleted.\ntty1 login, then tty1 account delete.\n"},
+		{"account delete, done", "/v2/account", false, func(w *world) (int, string, string) { w.answers("ada"); return w.run("account", "delete") },
+			0, "This deletes the account ada at once, with every session of it.\nType ada to go on: The account ada is deleted.\n", ""},
+	} {
+		w, f := signedInAs(t, "ada")
+		var kept arcade.Session
+		f.set(func() {
+			f.around = func(rw http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
+				if r.URL.Path == c.path && kept.Token == "" {
+					if c.ended {
+						kept = relog(t, w, f)
+					} else {
+						kept = arcade.Session{Relay: f.srv.URL, Handle: "bob", Token: strings.Repeat("b", 43)}
+						arcadeSave(w, kept)
+					}
+				}
+				next(rw, r)
+			}
+		})
+		if status, out, errs := c.run(w); status != c.status || out != c.out || errs != c.errors {
+			t.Errorf("%s = %d %q %q", c.what, status, out, errs)
+		}
+		if got, ok := w.session(); !ok || got != kept {
+			t.Errorf("%s: the session kept is %+v, want bob's", c.what, got)
+		}
+	}
+}
+
+// tty1 login looks again just before it keeps the session it made: one another terminal kept
+// meanwhile stays, the one made is ended, and login says what it says of a session kept.
+func TestLoginNeverWritesOverASessionKeptMeanwhile(t *testing.T) {
+	w, f := signingIn(t)
+	kept := arcade.Session{Relay: f.srv.URL, Handle: "bob", Token: strings.Repeat("b", 43)}
+	f.set(func() {
+		f.accounts["player@example.com"] = "ada"
+		f.around = func(rw http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
+			if r.URL.Path == "/v2/login/code" {
+				arcadeSave(w, kept)
+			}
+			next(rw, r)
+		}
+	})
+	w.answers("player@example.com", "123456")
+	if status, _, errs := w.run("login"); status != 1 || errs != words.Already("bob")+"\n" {
+		t.Errorf("login = %d %q", status, errs)
+	}
+	if got, _ := w.session(); got != kept {
+		t.Errorf("the session kept is %+v, want bob's", got)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.tokens) != 0 {
+		t.Errorf("wanted the session login made ended, got %v", f.tokens)
 	}
 }

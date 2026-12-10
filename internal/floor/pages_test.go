@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"glonk.dev/engine"
 
@@ -391,8 +392,9 @@ func TestABoardIsReadAgainAtMostEvery30Seconds(t *testing.T) {
 		tr.frame()
 	}
 	tr.f.t += reread
-	for range 30 {
-		tr.frame()
+	tr.until("the boards in sight again", func(string) bool { return h.count("scores")-9 >= len(tr.f.showing) })
+	for end := time.Now().Add(100 * time.Millisecond); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		tr.frame() // time for any more than those to be asked
 	}
 	if n := h.count("scores") - 9; n == 0 || n >= 9 || n != len(tr.f.showing) {
 		t.Errorf("wanted the %d boards in sight read again, got %d: %v", len(tr.f.showing), n, h.asked)
@@ -926,11 +928,11 @@ func TestALateSignInAnswerFocusesOnlyItsStepsField(t *testing.T) {
 	tr.typed("111111\n")
 	tr.held(h, 1)
 	tr.press(engine.KeyEscape) // the field
-	tr.press('S')              // again, from the email
+	tr.press(engine.KeyEscape) // the code's step: the sign-in starts again from the email
 	close(gate)
 	tr.until("the wrong code said", says("That code is not right."))
-	if tr.f.signStep != 0 || tr.f.fieldFor != "email" {
-		t.Errorf("wanted the email's field at the email's step, got step %d, %q", tr.f.signStep, tr.f.fieldFor)
+	if tr.f.signStep != 0 || tr.f.field != nil {
+		t.Errorf("wanted no field at the email's step, got step %d, %q", tr.f.signStep, tr.f.fieldFor)
 	}
 }
 
@@ -987,5 +989,104 @@ func TestARedeemIsSaidBeforeItsUseAnswers(t *testing.T) {
 	tr.until("the redeem said with bob's floor", func(string) bool { return tr.f.said == want })
 	if h.count("use") != 0 {
 		t.Errorf("wanted nothing put in use under bob, got %v", h.asked)
+	}
+}
+
+// A session the arcade ended that could not be removed leaves a guest's floor, and it stays a
+// guest's until another session is kept: Enter on You is no crash, and a game's end does not
+// bring the ended session back. Enter that finds the floor signed in after all asks no row.
+func TestASessionEndedButStillKeptStaysEnded(t *testing.T) {
+	h := &house{list: three(), handle: "ada", arcade: &arcade.Error{Kind: "session", Words: "Not signed in."}}
+	tr := open(t, h, t.TempDir(), 120, 40, True)
+	tr.until("a guest's floor", func(string) bool { return h.count("profile") > 0 && !tr.f.signedIn })
+	if tr.f.said != endedLine {
+		t.Errorf("wanted the session said ended, got %q", tr.f.said)
+	}
+	tr.press('6')
+	tr.press(engine.KeyEnter)
+	tr.typed("ada@example.com\n") // a sign-in, which the session still kept refuses
+	tr.until("the session said ended again", func(string) bool { return h.count("unsent login") == 1 && tr.f.said == endedLine })
+	tr.press(engine.KeyEscape)
+	tr.f.Back("putt", nil)
+	if tr.f.signedIn {
+		t.Fatal("wanted the ended session not signed in again")
+	}
+	h.mu.Lock()
+	h.handle, h.arcade = "bob", nil
+	h.mu.Unlock()
+	tr.f.Back("putt", nil)
+	if !tr.f.signedIn || tr.f.handle != "bob" {
+		t.Errorf("wanted bob's floor once his session is kept, got %q signed in %v", tr.f.handle, tr.f.signedIn)
+	}
+
+	tr.to('6', "You", shows("Sign out"))
+	tr.f.signedIn = false // as a floor that took the session for ended, its file read again finds it kept
+	tr.press(engine.KeyEnter)
+	if !tr.f.signedIn || tr.f.field != nil {
+		t.Errorf("wanted Enter to do nothing but read the seat, got signed in %v, %q", tr.f.signedIn, tr.f.fieldFor)
+	}
+}
+
+// While a sign-in's call is out, S does nothing and no second call goes, even once the floor has
+// forgotten its player; its answer, coming to a floor another terminal signed in, gives no field
+// the keys.
+func TestASignInsCallIsOneAtATime(t *testing.T) {
+	gate := make(chan struct{})
+	h := &house{list: three(), gate: gate}
+	tr := open(t, h, t.TempDir(), 80, 24, True)
+	tr.listed(3)
+	tr.press('S')
+	tr.typed("ada@example.com\n")
+	tr.held(h, 1)
+	tr.f.forget() // as a floor made anew does, which lets go of what it was busy with
+	tr.press(engine.KeyEnter)
+	tr.press(engine.KeyEscape) // the field
+	tr.press('S')
+	if tr.f.field != nil {
+		t.Errorf("wanted S to do nothing while the sign-in's call is out, got %q", tr.f.fieldFor)
+	}
+	h.mu.Lock()
+	h.handle = "bob"
+	h.mu.Unlock()
+	tr.press(engine.KeyEnter) // on You: the seat is read again
+	if !tr.f.signedIn {
+		t.Fatal("wanted bob's floor")
+	}
+	close(gate)
+	tr.until("the email's answer", func(string) bool { return !tr.f.signing })
+	if n := h.count("login"); n != 1 || tr.f.field != nil {
+		t.Errorf("wanted one login and no field on bob's floor, got %v and %q", h.asked, tr.f.fieldFor)
+	}
+	if err := tr.press('q'); !errors.Is(err, engine.ErrQuit) {
+		t.Errorf("wanted Q to quit, got %v", err)
+	}
+}
+
+// A sign-in refused because a session is kept here now makes the floor that session's player's,
+// or says why the session is not used; the code it never sent is kept.
+func TestASignInMeetingASessionKeptReadsTheSeat(t *testing.T) {
+	why := "Signed in as ada at https://relay.usr.games, not at http://127.0.0.1:9, which TTY1_RELAY names. Unset TTY1_RELAY to use that session."
+	for _, kept := range []string{"bob", "refused"} {
+		h := &house{list: three()}
+		tr := open(t, h, t.TempDir(), 80, 24, True)
+		tr.listed(3)
+		tr.press('S')
+		tr.typed("ada@example.com\n")
+		tr.until("the code", shows(words.CodeSent))
+		h.mu.Lock()
+		if kept == "bob" {
+			h.handle = "bob"
+		} else {
+			h.refused = why
+		}
+		h.mu.Unlock()
+		tr.typed("123456\n")
+		tr.until(kept+": the code's answer", func(string) bool { return h.count("unsent code") == 1 && !tr.f.signing })
+		switch {
+		case kept == "bob" && (!tr.f.signedIn || tr.f.said != words.SignedIn("bob") || tr.f.field != nil):
+			t.Errorf("bob: wanted his floor, got %q signed in %v, said %q, field %q", tr.f.handle, tr.f.signedIn, tr.f.said, tr.f.fieldFor)
+		case kept == "refused" && (tr.f.signedIn || tr.f.said != why || tr.f.signStep != 1):
+			t.Errorf("refused: wanted the refusal said and the code's step kept, got said %q, step %d", tr.f.said, tr.f.signStep)
+		}
 	}
 }

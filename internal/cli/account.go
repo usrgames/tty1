@@ -102,10 +102,8 @@ func (a *App) login(ctx context.Context) error {
 	if err := arcade.Check(a.Relay); err != nil {
 		return err
 	}
-	if s, ok, err := arcade.Load(a.Shelf.Session()); err != nil {
+	if err := a.vacant(); err != nil {
 		return err
-	} else if ok {
-		return errors.New(words.Already(s.Handle))
 	}
 	c := a.client(a.Relay)
 	if a.Relay != arcade.Relay {
@@ -121,7 +119,7 @@ func (a *App) login(ctx context.Context) error {
 		return errors.New("An email is needed to sign in. Nothing was done.")
 	}
 	if err := c.Login(ctx, email); err != nil {
-		return a.changed(err, words.WhetherMailed, "tty1 login asks for a new one.")
+		return a.changed("", err, words.WhetherMailed, "tty1 login asks for a new one.")
 	}
 	fmt.Fprintln(a.Out, words.CodeSent)
 
@@ -141,7 +139,7 @@ func (a *App) login(ctx context.Context) error {
 		}
 		if err != nil {
 			// A code that worked is used up, and a session it made is never kept here.
-			return a.changed(err, words.WhetherCode, "tty1 login asks for a new one.")
+			return a.changed("", err, words.WhetherCode, "tty1 login asks for a new one.")
 		}
 		break
 	}
@@ -168,7 +166,7 @@ func (a *App) login(ctx context.Context) error {
 				return fmt.Errorf("%s tty1 login starts again.", said(err))
 			}
 			if err != nil {
-				return a.changed(err, words.WhetherCreated(handle), "tty1 login signs you in to it if it was.")
+				return a.changed("", err, words.WhetherCreated(handle), "tty1 login signs you in to it if it was.")
 			}
 			break
 		}
@@ -181,8 +179,24 @@ func (a *App) login(ctx context.Context) error {
 	return nil
 }
 
+// vacant refuses a sign-in over a session kept here.
+func (a *App) vacant() error {
+	if s, ok, err := arcade.Load(a.Shelf.Session()); err != nil {
+		return err
+	} else if ok {
+		return errors.New(words.Already(s.Handle))
+	}
+	return nil
+}
+
 // keep keeps a session a sign-in made, as tty1 login and the floor's sign-in both do.
 func (a *App) keep(ctx context.Context, c arcade.Client, signed arcade.Signed) error {
+	// Another terminal may have kept a session while this one signed in: it is not written over,
+	// and the session made is ended rather than left with nothing here to end it.
+	if err := a.vacant(); err != nil {
+		c.Logout(ctx, signed.Token)
+		return err
+	}
 	if err := arcade.Save(a.Shelf.Session(), arcade.Session{Relay: a.Relay, Handle: signed.Handle, Token: signed.Token}); err != nil {
 		// A session nothing here remembers could never be ended from here: it is ended now.
 		c.Logout(ctx, signed.Token)
@@ -200,11 +214,11 @@ func (a *App) mine() (arcade.Session, error) {
 	return s, err
 }
 
-// answered turns what a call with the session came to into what to print, forgetting a session
-// the arcade says has ended.
-func (a *App) answered(err error) error {
+// answered turns what a call with the session came to into what to print, forgetting the session
+// with token if the arcade says it has ended.
+func (a *App) answered(token string, err error) error {
 	if arcade.Kind(err) == "session" {
-		if err := arcade.Remove(a.Shelf.Session()); err != nil {
+		if err := a.forget(token); err != nil {
 			return err
 		}
 		return errors.New("The session ended, so no one is signed in now. tty1 login signs you in.")
@@ -222,7 +236,7 @@ func (a *App) whoami(ctx context.Context) error {
 	}
 	handle, err := a.client(s.Relay).Whoami(ctx, s.Token)
 	if err != nil {
-		return a.answered(err)
+		return a.answered(s.Token, err)
 	}
 	fmt.Fprintln(a.Out, handle)
 	return nil
@@ -244,7 +258,7 @@ func (a *App) who(ctx context.Context, flag string) error {
 			if flag == "--show" {
 				whether = "you show in tty1 who"
 			}
-			return a.changed(err, whether, "tty1 who "+flag+" again makes sure.")
+			return a.changed(s.Token, err, whether, "tty1 who "+flag+" again makes sure.")
 		}
 		if flag == "--hide" {
 			fmt.Fprintln(a.Out, "You are hidden from tty1 who.")
@@ -255,7 +269,7 @@ func (a *App) who(ctx context.Context, flag string) error {
 	}
 	players, err := c.Who(ctx, s.Token)
 	if err != nil {
-		return a.answered(err)
+		return a.answered(s.Token, err)
 	}
 	if len(players) == 0 {
 		fmt.Fprintln(a.Out, "No one is in the arcade right now.")
@@ -287,7 +301,7 @@ func (a *App) profile(ctx context.Context, handle string) error {
 	}
 	p, err := a.client(s.Relay).ProfileOf(ctx, s.Token, handle)
 	if err != nil {
-		return a.answered(err)
+		return a.answered(s.Token, err)
 	}
 	fmt.Fprintln(a.Out, words.Marked(p.Handle, p.Mark))
 	if p.Title != "" {
@@ -319,7 +333,7 @@ func (a *App) scores(ctx context.Context, game string) error {
 	}
 	b, err := a.client(s.Relay).Scores(ctx, s.Token, game)
 	if err != nil {
-		return a.answered(err)
+		return a.answered(s.Token, err)
 	}
 	if len(b.Board) == 0 && b.You == nil {
 		fmt.Fprintf(a.Out, "No scores of %s yet today (%s, UTC).\n", game, b.Day)
@@ -357,7 +371,7 @@ func (a *App) card(ctx context.Context, flag string) error {
 	if flag != "" {
 		if err := c.SetCardOff(ctx, s.Token, flag == "--off"); err != nil {
 			// As with who, asking again is safe: it sets the choice, it does not flip it.
-			return a.changed(err, words.WhetherCard(strings.TrimPrefix(flag, "--")), "tty1 card "+flag+" again makes sure.")
+			return a.changed(s.Token, err, words.WhetherCard(strings.TrimPrefix(flag, "--")), "tty1 card "+flag+" again makes sure.")
 		}
 		if flag == "--off" {
 			fmt.Fprintln(a.Out, "Your card is off. Runs punch no boxes, and the card pays nothing.")
@@ -372,7 +386,7 @@ func (a *App) card(ctx context.Context, flag string) error {
 	case errors.Is(err, arcade.ErrNoCall):
 		// An arcade from before the card has none, and that is no failure.
 	case err != nil:
-		return a.answered(err)
+		return a.answered(s.Token, err)
 	case card.Off:
 		fmt.Fprintln(a.Out, "Your card is off. tty1 card --on turns it on again.")
 		return nil
@@ -411,7 +425,7 @@ func (a *App) plan(ctx context.Context, text []string) error {
 	if len(text) == 0 {
 		p, err := c.ProfileOf(ctx, s.Token, s.Handle)
 		if err != nil {
-			return a.answered(err)
+			return a.answered(s.Token, err)
 		}
 		if p.Plan == "" {
 			fmt.Fprintln(a.Out, `You have no plan. tty1 plan "..." sets one.`)
@@ -421,7 +435,7 @@ func (a *App) plan(ctx context.Context, text []string) error {
 		return nil
 	}
 	if err := c.SetPlan(ctx, s.Token, text[0]); err != nil {
-		return a.changed(err, words.WhetherPlan, "tty1 plan shows what it is now.")
+		return a.changed(s.Token, err, words.WhetherPlan, "tty1 plan shows what it is now.")
 	}
 	if strings.TrimSpace(text[0]) == "" {
 		fmt.Fprintln(a.Out, words.PlanCleared)
@@ -469,7 +483,7 @@ func (a *App) signOut(ctx context.Context, s arcade.Session) (string, error) {
 		return "Signed out here; the arcade could not be told,\nso the session ends by itself after 180 days unused.", nil
 	}
 	// With the session forgotten here, no command can ask the arcade about it any more.
-	return "Signed out here. " + a.changed(told, "the session ended at the arcade too", "If not, it ends by itself after 180 days unused.").Error(), nil
+	return "Signed out here. " + a.changed(s.Token, told, "the session ended at the arcade too", "If not, it ends by itself after 180 days unused.").Error(), nil
 }
 
 // forget removes the session kept here if it is still the one with token: another terminal may
@@ -504,15 +518,15 @@ func (a *App) deleteAccount(ctx context.Context) error {
 	}
 	err = a.client(s.Relay).Delete(ctx, s.Token)
 	if arcade.Kind(err) == "session" {
-		if err := arcade.Remove(a.Shelf.Session()); err != nil {
+		if err := a.forget(s.Token); err != nil {
 			return err
 		}
 		return errors.New("The session ended, so nothing was deleted. tty1 login, then tty1 account delete.")
 	}
 	if err != nil {
-		return a.changed(err, "the account "+s.Handle+" was deleted", "tty1 whoami shows whether it is still there.")
+		return a.changed(s.Token, err, "the account "+s.Handle+" was deleted", "tty1 whoami shows whether it is still there.")
 	}
-	if err := arcade.Remove(a.Shelf.Session()); err != nil {
+	if err := a.forget(s.Token); err != nil {
 		return err
 	}
 	fmt.Fprintf(a.Out, "The account %s is deleted.\n", s.Handle)
@@ -532,9 +546,9 @@ func (a *App) refused(err error) error {
 // into what to print. Only a refusal of the arcade's own says that nothing was done. With none,
 // the call may have reached the arcade and been done, whether tty1 was stopped, cut off, or could
 // not read what came back: tty1 says it cannot say whether, and look says how to find out.
-func (a *App) changed(err error, whether, look string) error {
+func (a *App) changed(token string, err error, whether, look string) error {
 	if arcade.Kind(err) != "" {
-		return a.answered(err)
+		return a.answered(token, err)
 	}
 	return errors.New(words.Unsure(err, whether) + " " + look)
 }
@@ -557,7 +571,7 @@ func (a *App) playing(ctx context.Context, game string) (token, relay, uses stri
 	p, err := a.client(s.Relay).Play(ctx, s.Token)
 	switch {
 	case arcade.Kind(err) == "session":
-		if err := arcade.Remove(a.Shelf.Session()); err != nil {
+		if err := a.forget(s.Token); err != nil {
 			fmt.Fprintln(a.Err, printed(err))
 		}
 		fmt.Fprintf(a.Err, "Your session ended, so %s plays as a guest. tty1 login signs you in again.\n", game)
@@ -585,7 +599,7 @@ func (a *App) prizes(ctx context.Context) error {
 	}
 	c, err := a.client(s.Relay).Counter(ctx, s.Token)
 	if err != nil {
-		return a.answered(err)
+		return a.answered(s.Token, err)
 	}
 	fmt.Fprintf(a.Out, "%s\n\n", words.Have(c.Tickets))
 	wide := 0
@@ -637,7 +651,7 @@ func (a *App) redeem(ctx context.Context, kind, name string) error {
 	c := a.client(s.Relay)
 	counter, err := c.Counter(ctx, s.Token)
 	if err != nil {
-		return a.answered(err)
+		return a.answered(s.Token, err)
 	}
 	what := "The " + words.Prize(kind, name)
 	none := fmt.Errorf("%s tty1 prizes lists them.", words.NoPrize(kind, name))
@@ -678,7 +692,7 @@ func (a *App) redeem(ctx context.Context, kind, name string) error {
 		return fmt.Errorf("%s tty1 prizes shows what it costs.", words.Repriced(kind, name))
 	}
 	if err != nil {
-		return a.changed(err, words.WhetherSpent, "tty1 prizes shows whether the "+words.Prize(kind, name)+" is yours.")
+		return a.changed(s.Token, err, words.WhetherSpent, "tty1 prizes shows whether the "+words.Prize(kind, name)+" is yours.")
 	}
 	fmt.Fprintln(a.Out, words.Redeemed(kind, name, left))
 	return nil
@@ -698,7 +712,7 @@ func (a *App) use(ctx context.Context, kind, name string) error {
 		return fmt.Errorf("%s tty1 prizes lists them.", words.NoPrize(kind, name))
 	}
 	if err != nil {
-		return a.changed(err, words.WhetherUsed(kind), "tty1 prizes shows what you use.")
+		return a.changed(s.Token, err, words.WhetherUsed(kind), "tty1 prizes shows what you use.")
 	}
 	fmt.Fprintln(a.Out, words.Using(kind, name))
 	return nil
