@@ -75,29 +75,18 @@ func (a *App) child(ctx context.Context, game string) (syscall.Signal, error) {
 	// The game has the terminal: a key that stops a program stops the game, and tty1 waits for it.
 	sig := make(chan os.Signal, 4)
 	signal.Notify(sig, os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
-	defer signal.Stop(sig)
 	var told syscall.Signal
-	ending := func(s os.Signal) bool {
-		if s != syscall.SIGTERM && s != syscall.SIGHUP {
-			return false
-		}
-		told = s.(syscall.Signal)
-		return true
-	}
-	pass, played, watched := make(chan os.Signal, 4), make(chan struct{}), make(chan struct{})
+	pass, watched := make(chan os.Signal, 4), make(chan struct{})
 	go func() {
 		defer close(watched)
-		for {
+		for s := range sig {
+			if s != syscall.SIGTERM && s != syscall.SIGHUP {
+				continue
+			}
+			told = s.(syscall.Signal)
 			select {
-			case s := <-sig:
-				if ending(s) {
-					select {
-					case pass <- s:
-					default: // the game has more than it can be waiting for
-					}
-				}
-			case <-played:
-				return
+			case pass <- s:
+			default: // the game has more than it can be waiting for, or has ended
 			}
 		}
 	}()
@@ -109,7 +98,9 @@ func (a *App) child(ctx context.Context, game string) (syscall.Signal, error) {
 		return err
 	}
 	err := b.start(ctx, game, program, nil)
-	close(played)
+	// Once Stop returns, every signal caught before it is in sig, and none comes after.
+	signal.Stop(sig)
+	close(sig)
 	<-watched
 	switch {
 	case err != nil:
@@ -118,14 +109,7 @@ func (a *App) child(ctx context.Context, game string) (syscall.Signal, error) {
 	case status > 0:
 		err = fmt.Errorf("%s ended with an error: exit status %d.", game, status)
 	}
-	for {
-		select {
-		case s := <-sig:
-			ending(s) // with the game gone, tty1 ends in its place
-		default:
-			return told, err
-		}
-	}
+	return told, err
 }
 
 // env returns the value of a variable of tty1's environment.

@@ -248,6 +248,7 @@ func TestAGameIsPlayedFromTheFloorAndTheFloorComesBack(t *testing.T) {
 
 // A SIGTERM or SIGHUP sent to tty1 while a game plays is passed on to the game, and once the
 // game has ended tty1 ends as that signal would have ended it, with the floor not opened again.
+// Ctrl-C reaches the game from the terminal, and tty1 lets it be.
 func TestASignalToTty1IsPassedToTheGame(t *testing.T) {
 	for _, sent := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
 		w := newWorld(t)
@@ -270,7 +271,8 @@ func TestASignalToTty1IsPassedToTheGame(t *testing.T) {
 		}()
 		keys.WriteString("\r")
 		<-playing
-		syscall.Kill(os.Getpid(), sent) // caught while the game plays
+		syscall.Kill(os.Getpid(), syscall.SIGINT) // caught while the game plays, as these are
+		syscall.Kill(os.Getpid(), sent)
 		select {
 		case s := <-status:
 			if s != 128+int(sent) || <-got != sent {
