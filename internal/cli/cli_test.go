@@ -363,7 +363,7 @@ func TestWhatCannotBeAGameIsNotAskedFor(t *testing.T) {
 	asked := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked++ }))
 	defer srv.Close()
-	w.app.Net.Releases = srv.URL
+	w.app.Net.Site, w.app.Net.Releases = srv.URL, srv.URL
 	for _, name := range []string{"tty1", "arcade", "relay", "../etc", "Rustwake", "rust wake", "rustwake/../../x", ""} {
 		for _, command := range []string{"install", "update", "run"} {
 			if status, _, errs := w.run(command, name); status != 1 || errs == "" {
