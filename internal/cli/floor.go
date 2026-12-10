@@ -239,6 +239,10 @@ func (s *asked) Bring(ctx context.Context, game string, progress func(done, of i
 	b := *s.a
 	b.Out, b.Err, b.progress = io.Discard, io.Discard, progress
 	if err := b.bring(ctx, game, false, io.Discard, games, all, nil); err != nil {
+		// A game home that could not be brought up to date still plays, as tty1 NAME starts it.
+		if _, home := s.a.home(game); home && ctx.Err() == nil {
+			return nil
+		}
 		return errors.New(printed(err))
 	}
 	return nil

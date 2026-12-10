@@ -287,6 +287,28 @@ func TestAGameOlderThanTheListComesUpToItFirst(t *testing.T) {
 	}
 }
 
+// A game home that cannot be brought up to the list still starts, as the copy installed: when
+// the list is ahead of its release, and when the releases cannot be reached.
+func TestAGameThatCannotComeUpToTheListStartsAsItIs(t *testing.T) {
+	for _, why := range []string{"the list ahead", "no releases"} {
+		w := newWorld(t)
+		onTheFloor(t, w)
+		w.files["/etc/games.json"] = bytes.Replace(w.files["/etc/games.json"], []byte(`"v0.3.1"`), []byte(`"v0.3.2"`), 1)
+		if why == "no releases" {
+			w.publish("rustwake", "v0.3.2", rel{})
+			w.app.Net.Releases = "http://127.0.0.1:9"
+		}
+		wk := w.floor(80, 24)
+		wk.listed(w, 3)
+		wk.press(engine.KeyEnter)
+		wk.until("rustwake started", func(string) bool { return wk.f.Play() != "" })
+		if v, _ := w.app.Shelf.Version("rustwake"); wk.f.Play() != "rustwake" || v != "v0.3.1" {
+			t.Errorf("%s: wanted rustwake v0.3.1 started, got %q at %s", why, wk.f.Play(), v)
+		}
+		w.clean()
+	}
+}
+
 // Esc stops a download half done, and nothing of it is left.
 func TestEscStopsAGameComingHomeAndLeavesNothing(t *testing.T) {
 	w := newWorld(t)
