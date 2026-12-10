@@ -232,26 +232,30 @@ func (s *asked) Player() floor.Seat {
 	return floor.Seat{Handle: session.Handle, SignedIn: ok && err == nil, N: s.seat, Refused: refused}
 }
 
-// signed returns the session Player last read, and the arcade it is good at.
-func (s *asked) signed() (arcade.Session, arcade.Client) {
+// signed returns the session Player last read, and the arcade it is good at, while the session
+// file still holds it: another terminal may have signed out, or in, since. A guest sends no token.
+func (s *asked) signed() (arcade.Session, arcade.Client, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.session, s.a.client(s.session.Relay)
+	session := s.session
+	s.mu.Unlock()
+	if session.Token != "" {
+		if kept, ok, err := s.a.signedIn(); err != nil || !ok || kept.Token != session.Token {
+			return arcade.Session{}, arcade.Client{}, floor.ErrSeat
+		}
+	}
+	return session, s.a.client(session.Relay), nil
 }
-
-// errSeat is a change not sent, since the session it was confirmed under is no longer the one
-// kept. The floor drops it, as it drops every answer for a player before.
-var errSeat = errors.New("Another session is kept here now, so nothing was sent.")
 
 // as returns the session a change was confirmed under, if it is still the one kept: a change is
 // never sent under another.
 func (s *asked) as(seat int) (arcade.Session, arcade.Client, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if seat != s.seat {
-		return arcade.Session{}, arcade.Client{}, errSeat
+	moved := seat != s.seat
+	s.mu.Unlock()
+	if moved {
+		return arcade.Session{}, arcade.Client{}, floor.ErrSeat
 	}
-	return s.session, s.a.client(s.session.Relay), nil
+	return s.signed()
 }
 
 // free refuses a sign-in over a session kept here, as tty1 login does, in the words the floor
@@ -267,16 +271,16 @@ func (s *asked) free() error {
 	return nil
 }
 
-// ended forgets a session the arcade says has ended, as every command does, and puts what a call
-// came to in the words the floor shows: the arcade's refusal cleaned into a sentence with its kind
-// kept, no answer as it is, and anything else as tty1 prints it.
-func (s *asked) ended(err error) error {
+// ended forgets the session with token if the arcade says it has ended, as every command does,
+// and puts what a call came to in the words the floor shows: the arcade's refusal cleaned into a
+// sentence with its kind kept, no answer as it is, and anything else as tty1 prints it.
+func (s *asked) ended(token string, err error) error {
 	k := arcade.Kind(err)
 	switch {
 	case err == nil:
 		return nil
 	case k == "session":
-		_ = arcade.Remove(s.a.Shelf.Session()) // the floor shows a guest's either way
+		_ = s.a.forget(token) // the floor reads who is kept now either way
 		return err
 	case k != "":
 		return &arcade.Error{Kind: k, Words: said(err)}
@@ -288,27 +292,36 @@ func (s *asked) ended(err error) error {
 
 // Profile returns the player's own profile, its plan cleaned as tty1 profile prints it.
 func (s *asked) Profile(ctx context.Context) (arcade.Profile, error) {
-	session, c := s.signed()
+	session, c, err := s.signed()
+	if err != nil {
+		return arcade.Profile{}, err
+	}
 	p, err := c.ProfileOf(ctx, session.Token, session.Handle)
 	p.Plan = Clean(p.Plan)
-	return p, s.ended(err)
+	return p, s.ended(session.Token, err)
 }
 
 // Who returns the players in the arcade now.
 func (s *asked) Who(ctx context.Context) ([]arcade.Present, error) {
-	session, c := s.signed()
+	session, c, err := s.signed()
+	if err != nil {
+		return nil, err
+	}
 	p, err := c.Who(ctx, session.Token)
-	return p, s.ended(err)
+	return p, s.ended(session.Token, err)
 }
 
 // Card returns this week's card, its words cleaned as tty1 card prints them.
 func (s *asked) Card(ctx context.Context) (arcade.Card, error) {
-	session, c := s.signed()
+	session, c, err := s.signed()
+	if err != nil {
+		return arcade.Card{}, err
+	}
 	card, err := c.Card(ctx, session.Token)
 	for i := range card.Boxes {
 		card.Boxes[i].Game, card.Boxes[i].Stamp = Clean(card.Boxes[i].Game), Clean(card.Boxes[i].Stamp)
 	}
-	return card, s.ended(err)
+	return card, s.ended(session.Token, err)
 }
 
 // SetCardOff turns the player's card off, or on again, as tty1 card does.
@@ -317,14 +330,17 @@ func (s *asked) SetCardOff(ctx context.Context, seat int, off bool) error {
 	if err != nil {
 		return err
 	}
-	return s.ended(c.SetCardOff(ctx, session.Token, off))
+	return s.ended(session.Token, c.SetCardOff(ctx, session.Token, off))
 }
 
 // Counter returns the prize counter.
 func (s *asked) Counter(ctx context.Context) (arcade.Counter, error) {
-	session, c := s.signed()
+	session, c, err := s.signed()
+	if err != nil {
+		return arcade.Counter{}, err
+	}
 	counter, err := c.Counter(ctx, session.Token)
-	return counter, s.ended(err)
+	return counter, s.ended(session.Token, err)
 }
 
 // Redeem trades tickets for a prize at the price the player saw, as tty1 redeem does.
@@ -334,7 +350,7 @@ func (s *asked) Redeem(ctx context.Context, seat int, kind, name string, price i
 		return 0, err
 	}
 	left, err := c.Redeem(ctx, session.Token, kind, name, price)
-	return left, s.ended(err)
+	return left, s.ended(session.Token, err)
 }
 
 // Use has the player use a prize, as tty1 use does.
@@ -343,7 +359,7 @@ func (s *asked) Use(ctx context.Context, seat int, kind, name string) error {
 	if err != nil {
 		return err
 	}
-	return s.ended(c.Use(ctx, session.Token, kind, name))
+	return s.ended(session.Token, c.Use(ctx, session.Token, kind, name))
 }
 
 // SetPlan sets the player's plan, as tty1 plan does.
@@ -352,7 +368,7 @@ func (s *asked) SetPlan(ctx context.Context, seat int, plan string) error {
 	if err != nil {
 		return err
 	}
-	return s.ended(c.SetPlan(ctx, session.Token, plan))
+	return s.ended(session.Token, c.SetPlan(ctx, session.Token, plan))
 }
 
 // Login has the arcade mail a code, as tty1 login does, at the relay tty1 is pointed at.
@@ -363,7 +379,7 @@ func (s *asked) Login(ctx context.Context, email string) error {
 	if err := s.free(); err != nil {
 		return err
 	}
-	return s.ended(s.a.client(s.a.Relay).Login(ctx, email))
+	return s.ended("", s.a.client(s.a.Relay).Login(ctx, email))
 }
 
 // Code signs in with a code, keeping the session as tty1 login does, or keeps the ticket for a
@@ -375,7 +391,7 @@ func (s *asked) Code(ctx context.Context, email, code string) (bool, error) {
 	c := s.a.client(s.a.Relay)
 	signed, err := c.Code(ctx, email, code)
 	if err != nil {
-		return false, s.ended(err)
+		return false, s.ended("", err)
 	}
 	if signed.Ticket != "" {
 		s.mu.Lock()
@@ -393,7 +409,7 @@ func (s *asked) keep(ctx context.Context, c arcade.Client, signed arcade.Signed)
 		c.Logout(ctx, signed.Token)
 		return err
 	}
-	return s.ended(s.a.keep(ctx, c, signed))
+	return s.ended("", s.a.keep(ctx, c, signed))
 }
 
 // Create makes the account Code found none for, and keeps its session as tty1 login does.
@@ -407,7 +423,7 @@ func (s *asked) Create(ctx context.Context, handle string) error {
 	c := s.a.client(s.a.Relay)
 	signed, err := c.Create(ctx, ticket, handle)
 	if err != nil {
-		return s.ended(err)
+		return s.ended("", err)
 	}
 	s.mu.Lock()
 	s.ticket = ""
@@ -431,16 +447,22 @@ func (s *asked) Logout(ctx context.Context, seat int) (string, error) {
 
 // Stamps returns the player's stamps.
 func (s *asked) Stamps(ctx context.Context) (arcade.Stamps, error) {
-	session, c := s.signed()
+	session, c, err := s.signed()
+	if err != nil {
+		return arcade.Stamps{}, err
+	}
 	stamps, err := c.Stamps(ctx, session.Token)
-	return stamps, s.ended(err)
+	return stamps, s.ended(session.Token, err)
 }
 
 // Scores returns today's board of a game.
 func (s *asked) Scores(ctx context.Context, game string) (arcade.Board, error) {
-	session, c := s.signed()
+	session, c, err := s.signed()
+	if err != nil {
+		return arcade.Board{}, err
+	}
 	b, err := c.Scores(ctx, session.Token, game)
-	return b, s.ended(err)
+	return b, s.ended(session.Token, err)
 }
 
 // Bring brings a game home as tty1 install does, against the list Listed read.

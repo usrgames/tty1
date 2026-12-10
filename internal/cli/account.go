@@ -459,7 +459,7 @@ func (a *App) logout(ctx context.Context) error {
 func (a *App) signOut(ctx context.Context, s arcade.Session) (string, error) {
 	told := a.client(s.Relay).Logout(ctx, s.Token)
 	// Signed out here whatever the arcade said: the player asked for this machine to forget them.
-	if err := arcade.Remove(a.Shelf.Session()); err != nil {
+	if err := a.forget(s.Token); err != nil {
 		return "", err
 	}
 	switch {
@@ -470,6 +470,20 @@ func (a *App) signOut(ctx context.Context, s arcade.Session) (string, error) {
 	}
 	// With the session forgotten here, no command can ask the arcade about it any more.
 	return "Signed out here. " + a.changed(told, "the session ended at the arcade too", "If not, it ends by itself after 180 days unused.").Error(), nil
+}
+
+// forget removes the session kept here if it is still the one with token: another terminal may
+// have kept another since it was read, and that one stays.
+func (a *App) forget(token string) error {
+	kept, _, err := arcade.Load(a.Shelf.Session())
+	var notPrivate *arcade.NotPrivate
+	if errors.As(err, &notPrivate) {
+		kept = notPrivate.Session
+	}
+	if token == "" || kept.Token != token {
+		return nil
+	}
+	return arcade.Remove(a.Shelf.Session())
 }
 
 func (a *App) deleteAccount(ctx context.Context) error {
