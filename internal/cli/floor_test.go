@@ -1076,6 +1076,11 @@ func (r *recorder) String() string {
 	return r.out.String()
 }
 
+// lastAfter says whether the last of on comes after the last of off in out.
+func lastAfter(out, on, off string) bool {
+	return strings.LastIndex(out, on) > strings.LastIndex(out, off)
+}
+
 // tty1 holds the glass across a game's start. Each Run begins inside a synchronized update;
 // the card's last frame begins one, and the still goes on the alternate screen with no cursor
 // and no wrapping inside it, before the game starts; a game that cannot start leaves the
@@ -1139,7 +1144,8 @@ func TestTheGlassIsHeldAcrossAGamesStart(t *testing.T) {
 }
 
 // tty1 run starts the game with Exec once and writes no escape byte before it; so does tty1 NAME
-// off a terminal or in a window under the floor's least size.
+// off a terminal, in a window under the floor's least size, or with arguments for the game,
+// whose help or bad flag then reaches the terminal as the player has it.
 func TestRunAndAGameByNameOffATerminalStartNoCard(t *testing.T) {
 	for _, c := range []struct {
 		args  []string
@@ -1150,6 +1156,7 @@ func TestRunAndAGameByNameOffATerminalStartNoCard(t *testing.T) {
 		{[]string{"rustwake"}, &engine.Terminal{IsTerminal: false, Width: 80, Height: 24}},
 		{[]string{"rustwake"}, &engine.Terminal{IsTerminal: true, Width: 59, Height: 24}},
 		{[]string{"rustwake"}, &engine.Terminal{IsTerminal: true, Width: 80, Height: 15}},
+		{[]string{"rustwake", "-version"}, &engine.Terminal{IsTerminal: true, Width: 80, Height: 24}},
 	} {
 		w := newWorld(t)
 		onTheFloor(t, w)
@@ -1223,6 +1230,13 @@ func TestAGameByNameOnATerminalGoesThroughItsCard(t *testing.T) {
 	if !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "TTY1_PLAY=") && kv != "TTY1_PLAY=inherited" }) {
 		t.Errorf("wanted the card's token handed to the game, got %q", env)
 	}
+	if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "TTY1_FLOOR=") }) {
+		t.Errorf("wanted the game not told it came from the floor, got %q", env)
+	}
+	// A game that ended badly is let go of: the screen, the cursor and the wrapping given back.
+	if !strings.HasPrefix(strings.Split(out, "<game>")[1], letGo) || !lastAfter(out, "\x1b[?1049l", "\x1b[?1049h") || !lastAfter(out, "\x1b[?25h", "\x1b[?25l") || !lastAfter(out, "\x1b[?7h", "\x1b[?7l") {
+		t.Errorf("wanted the terminal let go of after a game that ended with status 3, got %q", strings.Split(out, "<game>")[1])
+	}
 	data, _ := os.ReadFile(filepath.Join(w.app.Shelf.Dir(), "floor.json"))
 	if strings.Contains(string(data), "intro") {
 		t.Errorf("tty1 NAME wrote the intro's day: %s", data)
@@ -1237,5 +1251,108 @@ func TestAGameByNameOnATerminalGoesThroughItsCard(t *testing.T) {
 	keys.WriteString("\x1b")
 	if status := w.app.Run(context.Background(), []string{"rustwake"}); status != 0 || started {
 		t.Errorf("Esc on the card: wanted status 0 and no game, got %d, started %v", status, started)
+	}
+}
+
+// byName is tty1 NAME on a terminal 80 by 24 that the test types into, whose game is child.
+func byName(t *testing.T, child func(string, []string, []string, <-chan os.Signal) (int, error)) (*world, *recorder, *os.File) {
+	t.Helper()
+	w := newWorld(t)
+	onTheFloor(t, w)
+	term := &recorder{}
+	w.app.Out = term
+	in, keys, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { keys.Close() })
+	w.app.In = in
+	w.app.Probe = func() (engine.Terminal, error) {
+		return engine.Terminal{IsTerminal: true, Width: 80, Height: 24}, nil
+	}
+	w.app.Child = child
+	w.err.Reset() // what installing it said
+	return w, term, keys
+}
+
+// tty1 NAME ends as its game did, as tty1 run would have: with its status, or as the signal that
+// ended it would have ended tty1, and with a signal passed on to it, as the game then ends. A game
+// that could not start or ended badly is let go of; one that ended well let go itself, and is not
+// let go of again, since a second let-go can move the cursor.
+func TestAGameByNameEndsAsItsGameDoes(t *testing.T) {
+	for _, c := range []struct {
+		what   string
+		status int
+		err    error
+		passed bool // a SIGTERM to tty1 reaches the game, which ends with status
+		want   int
+		after  string // what tty1 writes once the game has ended
+	}{
+		{"well", 0, nil, false, 0, ""},
+		{"badly", 1, nil, false, 1, letGo},
+		{"by a signal", -int(syscall.SIGTERM), nil, false, 128 + int(syscall.SIGTERM), leave + syncEnd},
+		{"not started", 0, errors.New("exec format error"), false, 1, letGo},
+		{"a SIGTERM passed on", 7, nil, true, 7, letGo},
+	} {
+		playing := make(chan struct{})
+		w, term, _ := byName(t, func(_ string, _, _ []string, signals <-chan os.Signal) (int, error) {
+			close(playing)
+			if c.passed {
+				<-signals
+			}
+			return c.status, c.err
+		})
+		status := make(chan int)
+		go func() { status <- w.app.Run(context.Background(), []string{"rustwake"}) }()
+		<-playing
+		if c.passed {
+			syscall.Kill(os.Getpid(), syscall.SIGTERM) // caught while the game runs, and passed on
+		}
+		if s := <-status; s != c.want {
+			t.Errorf("a game that ended %s: wanted status %d, got %d: %s", c.what, c.want, s, w.err.String())
+		}
+		out := term.String()
+		_, after, held := strings.Cut(out, syncBegin+holdGlass)
+		if !held {
+			t.Fatalf("a game that ended %s: wanted the card held, got %q", c.what, out[max(0, len(out)-80):])
+		}
+		// After the hold, its still and the end of its update: what tty1 wrote once the game ended.
+		if i := strings.Index(after, syncEnd); after[i+len(syncEnd):] != c.after {
+			t.Errorf("a game that ended %s: wanted %q written after it, got %q", c.what, c.after, after[i+len(syncEnd):])
+		}
+	}
+}
+
+// Ctrl-C before Run's first frame, which ends Run before the frame could end the synchronized
+// update begun for it, leaves no update on: on the floor and on a game's card, and nothing
+// starts.
+func TestCtrlCBeforeTheFirstFrameLeavesNoUpdateOn(t *testing.T) {
+	started := func(string, []string, []string, <-chan os.Signal) (int, error) {
+		t.Error("a game started")
+		return 0, nil
+	}
+	w, term, keys := byName(t, started)
+	keys.WriteString("\x03")
+	if s := w.app.Run(context.Background(), []string{"rustwake"}); s != 0 || !lastAfter(term.String(), syncEnd, syncBegin) {
+		t.Errorf("tty1 NAME: wanted status 0 and the update ended, got %d and %q", s, term.String())
+	}
+	w, term, keys = byName(t, started)
+	keys.WriteString("\x03")
+	if s := w.app.Floor(context.Background(), engine.Config{Width: 80, Height: 24, Input: w.app.In, Output: term}); s != 0 || !lastAfter(term.String(), syncEnd, syncBegin) {
+		t.Errorf("the floor: wanted status 0 and the update ended, got %d and %q", s, term.String()[:min(80, len(term.String()))])
+	}
+}
+
+// A signal on a game's card, which ends the context tty1 NAME runs under, stops the card as Esc
+// does: nothing is said, nothing starts, and the update is ended.
+func TestASignalOnTheCardStopsIt(t *testing.T) {
+	w, term, _ := byName(t, func(string, []string, []string, <-chan os.Signal) (int, error) {
+		t.Error("a game started")
+		return 0, nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if s := w.app.Run(ctx, []string{"rustwake"}); s != 0 || w.err.Len() != 0 || !lastAfter(term.String(), syncEnd, syncBegin) {
+		t.Errorf("wanted status 0, nothing said and the update ended, got %d, %q and %q", s, w.err.String(), term.String())
 	}
 }

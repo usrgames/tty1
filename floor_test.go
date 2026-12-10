@@ -158,3 +158,74 @@ func TestTty1AloneOffATerminalPrintsItsHelp(t *testing.T) {
 		t.Errorf("tty1 off a terminal = %v %q, want its help", err, out.String())
 	}
 }
+
+// byNameOn runs tty1 putt with args on a terminal 80 by 24 that answers nothing, putt being the
+// script given, and returns tty1's status and all the terminal was sent. The terminal is as it
+// was before tty1 once it has ended.
+func byNameOn(t *testing.T, script string, args ...string) (int, string) {
+	t.Helper()
+	master, slave := openPty(t)
+	fd := int(slave.Fd())
+	if err := unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Col: 80, Row: 24}); err != nil {
+		t.Fatalf("giving the terminal its size: %v", err)
+	}
+	before, err := unix.IoctlGetTermios(fd, getTermios)
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	game := filepath.Join(home, "games", "putt")
+	if err := os.MkdirAll(game, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(game, "manifest.json"), []byte(`{"version": "v1.0.0"}`), 0o644)
+	if err := os.WriteFile(filepath.Join(game, "putt"), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	shown := collect(master)
+	cmd := tty1(append([]string{"TTY1_HOME=" + home}, nowhere...), append([]string{"putt"}, args...)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		cmd.Process.Kill()
+		t.Fatalf("wanted tty1 putt to end within 10 s, and it had shown %q", shown())
+	}
+	if after, _ := unix.IoctlGetTermios(fd, getTermios); *after != *before {
+		t.Errorf("the terminal was left as\n%+v\nnot as it was\n%+v", after, before)
+	}
+	return cmd.ProcessState.ExitCode(), shown()
+}
+
+// lastAfter says whether the last of on comes after the last of off in out.
+func lastAfter(out, on, off string) bool {
+	return strings.LastIndex(out, on) > strings.LastIndex(out, off)
+}
+
+// tty1 NAME on a terminal ends as its game did. A game named with arguments starts as tty1 run
+// starts it, with no card, so what it prints reaches the terminal as the player has it; one
+// named alone goes through its card, and when it ends badly the terminal is let go of; one a
+// signal ended ends tty1 as the signal would have.
+func TestAGameByNameOnATerminalEndsAsItDid(t *testing.T) {
+	status, shown := byNameOn(t, "echo 'putt v1.0.0'", "-version")
+	if status != 0 || !strings.Contains(shown, "putt v1.0.0") || strings.Contains(shown, "\x1b[?1049h") {
+		t.Errorf("tty1 putt -version: wanted status 0, its line, and no card, got %d and %q", status, shown)
+	}
+	status, shown = byNameOn(t, "echo 'putt cannot start'; exit 1")
+	if status != 1 || !strings.Contains(shown, "\x1b[?1049h") {
+		t.Errorf("tty1 putt that ends badly: wanted status 1 after its card, got %d and %q", status, shown)
+	}
+	for on, off := range map[string]string{"\x1b[?1049l": "\x1b[?1049h", "\x1b[?25h": "\x1b[?25l", "\x1b[?7h": "\x1b[?7l"} {
+		if !lastAfter(shown, on, off) {
+			t.Errorf("tty1 putt that ends badly: wanted %q last, after %q", on, off)
+		}
+	}
+	if status, _ = byNameOn(t, "kill -TERM $$"); status != 128+int(syscall.SIGTERM) {
+		t.Errorf("tty1 putt that a SIGTERM ends: wanted status %d, got %d", 128+int(syscall.SIGTERM), status)
+	}
+}

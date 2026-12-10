@@ -1458,6 +1458,8 @@ func (f *Floor) keyYou(k engine.Key, press bool) {
 		if i := slices.Index(introWords, f.introSet()) + d; i >= 0 && i < len(introWords) {
 			f.setting = introWords[i]
 			choose(f.dir, f.setting)
+			// The title and the reveal are over: what the setting changes now is the cards.
+			f.form = Opening(f.dir, f.word, f.now(), f.version, f.colours == None, f.slow)
 		}
 	case engine.KeyEnter:
 		if !press || f.busy || rows[f.youSel] == "intro" {

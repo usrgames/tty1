@@ -51,8 +51,8 @@ type App struct {
 	// has the terminal to itself.
 	Exec func(program string, args, env []string) error
 	// Child starts a game as Exec does but as a child of tty1's, for the floor, passes it each
-	// signal sent on signals, and waits for it to end. It returns the game's exit status, -1 if a
-	// signal ended it; its error is one the game could not be started for.
+	// signal sent on signals, and waits for it to end. It returns the game's exit status, or minus
+	// the number of the signal that ended it; its error is one the game could not be started for.
 	Child func(program string, args, env []string, signals <-chan os.Signal) (status int, err error)
 	// Environ is this process's environment, which a program tty1 starts is given.
 	Environ []string
@@ -784,8 +784,12 @@ func (a *App) play(ctx context.Context, name string, args []string) int {
 	if err != nil {
 		return a.status(err)
 	}
-	if t, slow, ok := a.carded(); ok {
-		return a.onCard(ctx, t, slow, name, program, args)
+	// A game named with arguments starts as tty1 run starts it: what it prints, its help or a bad
+	// flag, reaches the terminal as the player has it.
+	if len(args) == 0 {
+		if t, slow, ok := a.carded(); ok {
+			return a.onCard(ctx, t, slow, name, program)
+		}
 	}
 	return a.status(a.start(ctx, name, program, args, nil))
 }

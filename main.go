@@ -110,6 +110,9 @@ func main() {
 			if cmd.ProcessState == nil {
 				return 0, err // never waited for: nothing is known of how it ended
 			}
+			if ws, ok := cmd.ProcessState.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+				return -int(ws.Signal()), nil // which signal, that ExitCode does not say
+			}
 			return cmd.ProcessState.ExitCode(), nil
 		},
 		Environ: os.Environ(),
