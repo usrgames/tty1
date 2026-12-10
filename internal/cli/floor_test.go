@@ -10,12 +10,14 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -171,22 +173,22 @@ func TestTheFloorAtThreeSizes(t *testing.T) {
 }
 
 // Enter starts the game faced as a child of tty1, told it was started from the floor, and the
-// floor opens again when it ends, however it ended: a game that could not start says why, and
-// after one that did not end by itself tty1 turns off what it left on.
+// floor opens again when it ends, however it ended: a game that could not start says why, as one
+// that ended with an error says so, and after one a signal ended tty1 turns off what it left on.
 func TestAGameIsPlayedFromTheFloorAndTheFloorComesBack(t *testing.T) {
 	w := newWorld(t)
 	onTheFloor(t, w)
 	w.app.Environ = []string{"TTY1_PLAY=inherited", "TTY1_FLOOR=inherited", "HOME=/home/player"}
 	w.app.Now = func() time.Time { return noon }
 	type ended struct {
-		clean bool
-		err   error
+		status int
+		err    error
 	}
 	started, ends := make(chan []string), make(chan ended)
-	w.app.Child = func(program string, args, env []string) (bool, error) {
+	w.app.Child = func(program string, args, env []string, _ <-chan os.Signal) (int, error) {
 		started <- append([]string{program, strings.Join(args, " ")}, env...)
 		e := <-ends
-		return e.clean, e.err
+		return e.status, e.err
 	}
 	in, keys, err := os.Pipe()
 	if err != nil {
@@ -211,14 +213,12 @@ func TestAGameIsPlayedFromTheFloorAndTheFloorComesBack(t *testing.T) {
 
 	// The floor again, saying why, and lit: started is started.
 	time.Sleep(300 * time.Millisecond)
-	keys.WriteString("\r")
-	<-started
-	ends <- ended{clean: false}
-	time.Sleep(300 * time.Millisecond)
-	keys.WriteString("\r")
-	<-started
-	ends <- ended{clean: true}
-	time.Sleep(300 * time.Millisecond)
+	for _, status := range []int{-1, 2, 0} {
+		keys.WriteString("\r")
+		<-started
+		ends <- ended{status: status}
+		time.Sleep(300 * time.Millisecond)
+	}
 	keys.WriteString("q")
 	select {
 	case s := <-status:
@@ -228,11 +228,13 @@ func TestAGameIsPlayedFromTheFloorAndTheFloorComesBack(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the floor did not end at Q")
 	}
-	if !strings.Contains(screen.String(), "rustwake could not be started: exec format error.") {
-		t.Error("wanted the reason a game could not start on the floor")
+	for _, line := range []string{"rustwake could not be started: exec format error.", "rustwake ended with an error: exit status 2."} {
+		if !strings.Contains(screen.String(), line) {
+			t.Errorf("wanted %q on the floor", line)
+		}
 	}
 	if n := strings.Count(w.out.String(), leave); n != 1 {
-		t.Errorf("wanted the game's modes turned off after the one game that did not end by itself, sent %d times", n)
+		t.Errorf("wanted the game's modes turned off after the one game a signal ended, sent %d times", n)
 	}
 	var lit struct {
 		Day string
@@ -241,6 +243,45 @@ func TestAGameIsPlayedFromTheFloorAndTheFloorComesBack(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(w.app.Shelf.Dir(), "floor.json"))
 	if json.Unmarshal(data, &lit) != nil || lit.Day != "2026-12-09" || !slices.Equal(lit.Lit, []string{"rustwake"}) {
 		t.Errorf("wanted rustwake lit today, got %s", data)
+	}
+}
+
+// A SIGTERM or SIGHUP sent to tty1 while a game plays is passed on to the game, and once the
+// game has ended tty1 ends as that signal would have ended it, with the floor not opened again.
+func TestASignalToTty1IsPassedToTheGame(t *testing.T) {
+	for _, sent := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
+		w := newWorld(t)
+		onTheFloor(t, w)
+		w.app.Now = func() time.Time { return noon }
+		playing, got := make(chan struct{}), make(chan os.Signal, 1)
+		w.app.Child = func(_ string, _, _ []string, signals <-chan os.Signal) (int, error) {
+			close(playing)
+			got <- <-signals
+			return -1, nil
+		}
+		in, keys, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer keys.Close()
+		status := make(chan int)
+		go func() {
+			status <- w.app.Floor(context.Background(), engine.Config{Width: 80, Height: 24, Input: in, Output: io.Discard})
+		}()
+		keys.WriteString("\r")
+		<-playing
+		syscall.Kill(os.Getpid(), sent) // caught while the game plays
+		select {
+		case s := <-status:
+			if s != 128+int(sent) || <-got != sent {
+				t.Errorf("%v: wanted it passed on and status %d, got %d", sent, 128+int(sent), s)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("%v: tty1 did not end", sent)
+		}
+		if n := strings.Count(w.out.String(), leave); n != 1 {
+			t.Errorf("%v: wanted the game's modes turned off once, sent %d times", sent, n)
+		}
 	}
 }
 

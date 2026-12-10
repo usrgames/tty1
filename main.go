@@ -89,12 +89,28 @@ func main() {
 		Exec: func(program string, args, env []string) error { return syscall.Exec(program, args, env) },
 		// From the floor a game is tty1's child, on the same terminal, and the floor comes back
 		// however it ended.
-		Child: func(program string, args, env []string) (bool, error) {
+		Child: func(program string, args, env []string, signals <-chan os.Signal) (int, error) {
 			cmd := &exec.Cmd{Path: program, Args: args, Env: env, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
 			if err := cmd.Start(); err != nil {
-				return false, err
+				return 0, err
 			}
-			return cmd.Wait() == nil, nil
+			waited := make(chan struct{})
+			go func() {
+				for {
+					select {
+					case s := <-signals:
+						_ = cmd.Process.Signal(s) // one sent as it ends finds it gone
+					case <-waited:
+						return
+					}
+				}
+			}()
+			err := cmd.Wait()
+			close(waited)
+			if cmd.ProcessState == nil {
+				return 0, err // never waited for: nothing is known of how it ended
+			}
+			return cmd.ProcessState.ExitCode(), nil
 		},
 		Environ: os.Environ(),
 		Relay:   or("TTY1_RELAY", arcade.Relay),

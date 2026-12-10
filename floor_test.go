@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,21 +19,30 @@ import (
 // Nothing answers at this address: no test reaches the studio's site, releases or arcade.
 var nowhere = []string{"TTY1_SITE=http://127.0.0.1:9", "TTY1_RELEASES=http://127.0.0.1:9", "TTY1_RELAY=http://127.0.0.1:9"}
 
-// tty1 alone on a terminal opens the floor. A game started there that is killed mid-game, with
-// the terminal left raw and its screen up, brings the floor back, and on Q the terminal is as it
-// was before tty1.
-func TestTheTerminalIsRestoredAfterAGameIsKilled(t *testing.T) {
+// playing is tty1 alone on a terminal, on its floor, with putt home and started from it.
+type playing struct {
+	master *os.File
+	fd     int
+	before *unix.Termios // the terminal before tty1
+	shown  func() string // what tty1 and putt have written to the terminal
+	cmd    *exec.Cmd
+	done   chan error // tty1's end
+	child  int        // putt's process
+}
+
+// play opens the floor on a terminal and starts putt there, which takes the terminal over as a
+// game does: raw, its own screen, the cursor hidden.
+func play(t *testing.T) *playing {
+	t.Helper()
 	master, slave := openPty(t)
-	fd := int(slave.Fd())
-	if err := unix.IoctlSetWinsize(fd, unix.TIOCSWINSZ, &unix.Winsize{Col: 80, Row: 24}); err != nil {
+	p := &playing{master: master, fd: int(slave.Fd()), done: make(chan error, 1)}
+	if err := unix.IoctlSetWinsize(p.fd, unix.TIOCSWINSZ, &unix.Winsize{Col: 80, Row: 24}); err != nil {
 		t.Fatalf("giving the terminal its size: %v", err)
 	}
-	before, err := unix.IoctlGetTermios(fd, getTermios)
-	if err != nil {
+	var err error
+	if p.before, err = unix.IoctlGetTermios(p.fd, getTermios); err != nil {
 		t.Fatal(err)
 	}
-
-	// putt, home, takes the terminal over as a game does and says who it is.
 	home := t.TempDir()
 	game, pid := filepath.Join(home, "games", "putt"), filepath.Join(home, "pid")
 	if err := os.MkdirAll(game, 0o755); err != nil {
@@ -44,51 +54,82 @@ func TestTheTerminalIsRestoredAfterAGameIsKilled(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	shown := collect(master)
-	cmd := tty1(append([]string{"TTY1_HOME=" + home}, nowhere...))
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
-	if err := cmd.Start(); err != nil {
+	p.shown = collect(master)
+	p.cmd = tty1(append([]string{"TTY1_HOME=" + home}, nowhere...))
+	p.cmd.Stdin, p.cmd.Stdout, p.cmd.Stderr = slave, slave, slave
+	if err := p.cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	t.Cleanup(func() { cmd.Process.Kill() })
+	go func() { p.done <- p.cmd.Wait() }()
+	t.Cleanup(func() {
+		p.cmd.Process.Kill()
+		if p.child > 0 { // 0 would be this test's own process group
+			syscall.Kill(p.child, syscall.SIGKILL)
+		}
+	})
 
-	waitFor(t, "the floor", func() bool { return strings.Contains(shown(), "putt(6)") })
+	waitFor(t, "the floor", func() bool { return strings.Contains(p.shown(), "putt(6)") })
 	master.WriteString("\r")
-	var child int
 	waitFor(t, "the game", func() bool {
 		data, _ := os.ReadFile(pid)
-		child, err = strconv.Atoi(strings.TrimSpace(string(data)))
+		p.child, err = strconv.Atoi(strings.TrimSpace(string(data)))
 		return err == nil
 	})
-	if raw, _ := unix.IoctlGetTermios(fd, getTermios); raw.Lflag&unix.ICANON != 0 {
+	if raw, _ := unix.IoctlGetTermios(p.fd, getTermios); raw.Lflag&unix.ICANON != 0 {
 		t.Fatal("the game did not leave the terminal raw, so nothing here is tested")
 	}
-	at := len(shown())
-	if err := syscall.Kill(child, syscall.SIGKILL); err != nil {
+	return p
+}
+
+// ended waits for tty1 to end, and says how.
+func (p *playing) ended(t *testing.T) int {
+	t.Helper()
+	select {
+	case <-p.done:
+	case <-time.After(10 * time.Second):
+		t.Fatalf("wanted tty1 to end within 10 s, and it had shown %q", p.shown())
+	}
+	if after, _ := unix.IoctlGetTermios(p.fd, getTermios); *after != *p.before {
+		t.Errorf("the terminal was left as\n%+v\nnot as it was\n%+v", after, p.before)
+	}
+	return p.cmd.ProcessState.ExitCode()
+}
+
+// tty1 alone on a terminal opens the floor. A game started there that is killed mid-game, with
+// the terminal left raw and its screen up, brings the floor back, and on Q the terminal is as it
+// was before tty1.
+func TestTheTerminalIsRestoredAfterAGameIsKilled(t *testing.T) {
+	p := play(t)
+	at := len(p.shown())
+	if err := syscall.Kill(p.child, syscall.SIGKILL); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the floor again", func() bool {
-		after := shown()[at:]
+		after := p.shown()[at:]
 		return strings.Contains(after, "\x1b[?1049h") && strings.Contains(after, "putt(6)")
 	})
 	// Before the floor came back, the game's screen was left and the cursor shown again.
-	if cut, _, _ := strings.Cut(shown()[at:], "\x1b[?1049h"); !strings.Contains(cut, "\x1b[?1049l") || !strings.Contains(cut, "\x1b[?25h") {
+	if cut, _, _ := strings.Cut(p.shown()[at:], "\x1b[?1049h"); !strings.Contains(cut, "\x1b[?1049l") || !strings.Contains(cut, "\x1b[?25h") {
 		t.Errorf("wanted the game's screen left and the cursor shown, got %q", cut)
 	}
+	p.master.WriteString("q")
+	if status := p.ended(t); status != 0 {
+		t.Errorf("wanted status 0 at Q, got %d", status)
+	}
+}
 
-	master.WriteString("q")
-	select {
-	case <-done:
-	case <-time.After(10 * time.Second):
-		t.Fatalf("wanted tty1 to end at Q within 10 s, and it had shown %q", shown())
+// A SIGTERM sent to tty1 while a game plays reaches the game, and once it has ended tty1 ends as
+// the signal would have ended it, with the terminal as it was.
+func TestASignalToTty1EndsTheGameAndTty1(t *testing.T) {
+	p := play(t)
+	if err := p.cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		t.Fatal(err)
 	}
-	if status := cmd.ProcessState.ExitCode(); status != 0 {
-		t.Errorf("wanted status 0, got %d", status)
+	if status := p.ended(t); status != 128+int(syscall.SIGTERM) {
+		t.Errorf("wanted status %d, got %d", 128+int(syscall.SIGTERM), status)
 	}
-	if after, _ := unix.IoctlGetTermios(fd, getTermios); *after != *before {
-		t.Errorf("the terminal was left as\n%+v\nnot as it was\n%+v", after, before)
+	if syscall.Kill(p.child, 0) == nil {
+		t.Error("the game still runs")
 	}
 }
 
