@@ -45,6 +45,7 @@ var keys = [][2]string{
 	{"1 to 6", "a page"},
 	{"+ -", "zoom"},
 	{"S", "sign in"},
+	{"M", "sound on or off"},
 	{"Esc", "back a step, then Games"},
 	{"Q", "quit"},
 }
@@ -165,6 +166,9 @@ type Config struct {
 	// Glass is the terminal Run draws on, where a game's card begins the synchronized update that
 	// holds it across the game's start. Nil begins none.
 	Glass io.Writer
+	// Speaker plays the title's and the floor's sounds, unless floor.json keeps them off. Nil
+	// plays none.
+	Speaker Speaker
 }
 
 // Floor is the floor, an engine.Game that Run drives.
@@ -218,6 +222,10 @@ type Floor struct {
 	layers   [4]*engine.FrameBuffer // the frames Develop draws its layers into
 	stage    int                    // the stage the frame being drawn is at
 	setting  string                 // the intro's, as You shows it
+
+	speaker Speaker
+	mute    bool // the sounds are off
+	cued    int  // Develop's sounds played so far
 
 	pages
 
@@ -291,6 +299,7 @@ func New(t Tty1, c Config) *Floor {
 	f.lighten()
 	s := load(c.Dir)
 	f.setting = s.Intro
+	f.speaker, f.mute = c.Speaker, s.Sound == "off"
 	f.setRows(t.Home(), s)
 	f.sit()
 	f.said = f.refused
@@ -759,11 +768,17 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 			f.escape()
 			continue
 		case (e.Key == '+' || e.Key == '=' || e.Key == '-') && (f.page == pgGames || f.page == pgBoards):
-			cols := f.wall().cols - 1 // in: fewer, larger pictures
+			was := f.wall().cols
+			cols := was - 1 // in: fewer, larger pictures
 			if e.Key == '-' {
 				cols += 2
 			}
-			f.cols = max(1, min(mostCols, cols))
+			if f.cols = max(1, min(mostCols, cols)); f.cols != was {
+				f.cue("zoom")
+			}
+			continue
+		case e.Key == 'm' || e.Key == 'M':
+			f.toggleSound() // a field focused has every key, so M is typed there
 			continue
 		case held:
 			continue
@@ -817,6 +832,7 @@ func (f *Floor) enter() {
 	})
 	f.starting.Resize(f.w, f.h)
 	f.phase = phCard
+	f.cue("go")
 	k := f.starting
 	f.wg.Add(1)
 	go func() {
@@ -916,6 +932,7 @@ func (f *Floor) moveTo(p int) {
 		f.slideFrom, f.slideAt = f.slideRow(l), f.t
 	}
 	f.sel, f.moveAt = v[p], f.t
+	f.cue("step") // every move is the same tick
 }
 
 // Draw draws the phase the floor is in: the title, the floor coming up, a game's card, or the

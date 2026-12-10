@@ -2,7 +2,6 @@ ada at 80x24
 
  #!/usr/games      Games  Today  Boards  Card  Prizes  [You]    wed 9 dec   ada
 
-
  ┌────────────────────────────────────────────────────────────────────────────┐
  │ ada ♠                                                         Tickets: 120 │
  │                                                           Since 2026-11-29 │
@@ -14,8 +13,9 @@ ada at 80x24
 
    Intro      [full]  still  short  off
 
-   Sign out
+   Sound      [on]  off
 
+   Sign out
 
 
    One line other players see. Enter changes it.
@@ -36,7 +36,6 @@ ada at 120x40
 
 
 
-
                      ┌────────────────────────────────────────────────────────────────────────────┐
                      │ ada ♠                                                         Tickets: 120 │
                      │                                                           Since 2026-11-29 │
@@ -48,8 +47,9 @@ ada at 120x40
 
                        Intro      [full]  still  short  off
 
-                       Sign out
+                       Sound      [on]  off
 
+                       Sign out
 
 
 
@@ -77,7 +77,7 @@ ada at 60x16
 
    Intro      [full]  still  short  off
 
-   Sign out
+   Sound      [on]  off
 
    One line other players see. Enter changes it.
 
@@ -90,7 +90,6 @@ a guest at 80x24
 
 
 
-
  ┌────────────────────────────────────────────────────────────────────────────┐
  │ Sign in to the arcade, with a code mailed to you.                          │
  │                                                                            │
@@ -99,6 +98,7 @@ a guest at 80x24
 
    Intro      [full]  still  short  off
 
+   Sound      [on]  off
 
 
 
@@ -124,7 +124,6 @@ a guest at 120x40
 
 
 
-
                      ┌────────────────────────────────────────────────────────────────────────────┐
                      │ Sign in to the arcade, with a code mailed to you.                          │
                      │                                                                            │
@@ -133,6 +132,7 @@ a guest at 120x40
 
                        Intro      [full]  still  short  off
 
+                       Sound      [on]  off
 
 
 
@@ -163,7 +163,7 @@ a guest at 60x16
 
    Intro      [full]  still  short  off
 
-
+   Sound      [on]  off
 
 
 

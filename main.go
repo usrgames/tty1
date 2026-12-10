@@ -36,6 +36,7 @@ import (
 	"usr.games/tty1/internal/arcade"
 	"usr.games/tty1/internal/cli"
 	"usr.games/tty1/internal/fetch"
+	"usr.games/tty1/internal/floor"
 	"usr.games/tty1/internal/release"
 	"usr.games/tty1/internal/shelf"
 )
@@ -118,8 +119,9 @@ func main() {
 		Environ: os.Environ(),
 		Relay:   or("TTY1_RELAY", arcade.Relay),
 		// What a game asks its terminal as it starts, for tty1 doctor.
-		Probe:  func() (engine.Terminal, error) { return engine.Probe(engine.Config{}) },
-		Manual: manual,
+		Probe:   func() (engine.Terminal, error) { return engine.Probe(engine.Config{}) },
+		Manual:  manual,
+		Speaker: floor.OpenSpeaker,
 	}
 	if len(os.Args) == 1 && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
 		// The floor's Run catches the signals that end it, which it cannot while they are

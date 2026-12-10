@@ -15,9 +15,9 @@ import (
 
 // state is what the floor keeps between starts, in floor.json in tty1's folder: the games started
 // from this tty1 on the arcade's day, the games already shown, and the release each kept picture
-// came with; and how the floor opens (seen.go): the intro's setting, and the day and the version
-// of tty1 at which it last played in full. day was the lit games' before the intro came, so the
-// intro's are named apart.
+// came with; how the floor opens (seen.go): the intro's setting, and the day and the version of
+// tty1 at which it last played in full; and whether its sounds are off. day was the lit games'
+// before the intro came, so the intro's are named apart.
 type state struct {
 	Day          string            `json:"day"`
 	Lit          []string          `json:"lit"`
@@ -26,6 +26,7 @@ type state struct {
 	Intro        string            `json:"intro,omitempty"`
 	IntroDay     string            `json:"introDay,omitempty"`
 	IntroVersion string            `json:"introVersion,omitempty"`
+	Sound        string            `json:"sound,omitempty"` // on or off; none is on
 }
 
 // maxState is what floor.json may weigh: a few hundred bytes are written.

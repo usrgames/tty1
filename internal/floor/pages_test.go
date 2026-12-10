@@ -497,7 +497,7 @@ func TestTheFloorsWordsFit78Columns(t *testing.T) {
 			h.profile.Plan = plan
 			tr := open(t, h, t.TempDir(), size[0], size[1], True)
 			tr.listed(3)
-			screen := tr.to('6', "You", shows("Sign out"))
+			screen := tr.to('6', "You", shows("Sound"))
 			x0, m := tr.f.measure(78)
 			card := false
 			for y, line := range strings.Split(screen, "\n") {
@@ -550,6 +550,7 @@ func TestAnAnswerForAnotherPlayerIsDropped(t *testing.T) {
 	tr.until("ada's profile asked", func(string) bool { return h.count("profile") == 1 })
 	tr.press('6')
 	tr.press(engine.KeyDown) // Intro
+	tr.press(engine.KeyDown) // Sound
 	tr.press(engine.KeyDown) // Sign out
 	tr.press(engine.KeyEnter)
 	tr.until("signed out", shows("Signed out."))
@@ -838,7 +839,8 @@ func TestAnotherTerminalsSessionMakesTheFloorAnew(t *testing.T) {
 		},
 		"sign out": func(tr *trip) {
 			tr.to('6', "You", shows("Sign out"))
-			tr.press('j') // past Intro
+			tr.press('j') // past Intro and Sound
+			tr.press('j')
 			tr.press('j')
 			tr.press(engine.KeyEnter)
 		},
