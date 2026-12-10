@@ -556,7 +556,7 @@ var pageShown = map[string][2]string{
 	"boards": {"ana", "Playing as a guest."},
 	"card":   {"par", "Playing as a guest."},
 	"prizes": {"You have 120 tickets.", "Playing as a guest."},
-	"you":    {"Sign out", "Email:"},
+	"you":    {"Plan: Sinks", "Email:"}, // Sign out is under the fold at 60 by 16
 }
 
 // Every page but Games, as a signed-in player and as a guest sees it, at 80 by 24, 120 by 40 and
@@ -648,6 +648,7 @@ func TestTheFloorSignsInAsLoginDoes(t *testing.T) {
 	wk.press('6')
 	wk.until("the profile", func(s string) bool { return strings.Contains(s, "Sign out") })
 	wk.press(engine.KeyDown) // Intro
+	wk.press(engine.KeyDown) // Sound
 	wk.press(engine.KeyDown) // Sign out
 	wk.press(engine.KeyEnter)
 	wk.until("signed out", func(s string) bool { return strings.Contains(s, "Signed out.") })

@@ -171,7 +171,8 @@ func (f *Floor) keyTitle(in *engine.Input, now time.Time) error {
 		}
 		switch e.Key {
 		case engine.KeyEnter, ' ':
-			f.phase, f.phaseAt = phReveal, now
+			f.phase, f.phaseAt, f.cued = phReveal, now, 0
+			f.cue("key")
 			if f.form == Full {
 				played(f.dir, f.now(), f.version) // a skipped Develop counts as played
 			}

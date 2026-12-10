@@ -51,6 +51,8 @@ const (
 	planLine    = "One line other players see. Enter changes it."
 	presentLine = "%d in the arcade now"
 	cardShort   = "This week's card"
+	soundOn     = "The title and the floor make their sounds."
+	soundOff    = "tty1 is silent. A game keeps its own sound."
 )
 
 // The foot's keys.
@@ -262,10 +264,14 @@ func (f *Floor) askCard() {
 		if !had {
 			return
 		}
+		found := false
 		for i, b := range c.Boxes {
 			if b.Punched && i < len(old.Boxes) && !old.Boxes[i].Punched && old.Boxes[i].Game == b.Game {
-				f.punchAt[i] = f.t
+				f.punchAt[i], found = f.t, true
 			}
+		}
+		if found {
+			f.cue("land")
 		}
 	})
 }
@@ -322,6 +328,7 @@ func (f *Floor) setPage(p int, repeat bool) {
 	}
 	f.scrollSet, f.strip = false, ""
 	f.field, f.fieldFor = nil, "" // a field lives on its page alone: a yes left so spends nothing
+	f.cue("step")                 // a page is the same tick as a move
 }
 
 // wallShown is whether page p draws the Wall's pictures.
@@ -853,10 +860,15 @@ func (f *Floor) keyCard(k engine.Key, press bool) {
 	c := f.card.v
 	n := len(c.Boxes)
 	switch k {
-	case engine.KeyUp, 'k':
-		f.cardSel = max(0, f.cardSel-1)
-	case engine.KeyDown, 'j':
-		f.cardSel = min(n, f.cardSel+1)
+	case engine.KeyUp, 'k', engine.KeyDown, 'j':
+		to := max(0, f.cardSel-1)
+		if k == engine.KeyDown || k == 'j' {
+			to = min(n, f.cardSel+1)
+		}
+		if to != f.cardSel {
+			f.cardSel = to
+			f.cue("step")
+		}
 	case engine.KeyLeft, 'h', engine.KeyRight, 'l', engine.KeyEnter:
 		if !press || f.busy {
 			return
@@ -880,6 +892,7 @@ func (f *Floor) keyCard(k engine.Key, press bool) {
 				f.busy = false
 				if err == nil {
 					f.card.v.Off, f.card.stale = off, true
+					f.cue("step")
 					return
 				}
 				if f.changeAnswered(err) {
@@ -1145,6 +1158,7 @@ func (f *Floor) keyPrizes(k engine.Key, press bool) {
 	}
 	if to != f.prizeSel {
 		f.prizeSel, f.strip = to, ""
+		f.cue("step")
 	}
 }
 
@@ -1163,6 +1177,7 @@ func (f *Floor) use(seat int, kind, name, redeemed string) {
 				f.tell(redeemed)
 			case err == nil:
 				f.tell(words.Using(kind, name))
+				f.cue("step")
 			case redeemed != "":
 				// It is theirs whatever putting it in use came to, which shows on the shelf; a
 				// session that ended makes a guest's floor, whose note says both.
@@ -1195,6 +1210,7 @@ func (f *Floor) redeem(p prize) {
 			switch {
 			case err == nil:
 				f.prizeAt = f.t
+				f.cue("land")
 				f.counter.v.Tickets = left
 				redeemed := words.Redeemed(p.kind, p.name, left)
 				f.tell(redeemed) // said now, whatever putting it in use comes to
@@ -1219,18 +1235,22 @@ func (f *Floor) redeem(p prize) {
 }
 
 // youRows are the rows of You: for a guest the card itself first, which is the sign-in, then
-// the rows under the card. The intro's is everyone's, since it lives on this machine.
+// the rows under the card. The intro's and the sound's are everyone's, since they live on this
+// machine.
 func (f *Floor) youRows() []string {
 	switch {
 	case !f.signedIn:
-		return []string{"signin", "intro"}
+		return []string{"signin", "intro", "sound"}
 	case f.offline(f.profile.failed, f.profile.ok):
-		return []string{"intro", "signout"}
+		return []string{"intro", "sound", "signout"}
 	}
-	return []string{"plan", "intro", "signout"}
+	return []string{"plan", "intro", "sound", "signout"}
 }
 
-var rowLabels = map[string]string{"plan": "Plan", "intro": "Intro", "signout": "Sign out"}
+var rowLabels = map[string]string{"plan": "Plan", "intro": "Intro", "sound": "Sound", "signout": "Sign out"}
+
+// soundWords are the Sound row's choices, in its order: off is the second.
+var soundWords = []string{"on", "off"}
 
 // introSaid is what each of the intro's settings does, as the strip says it under its row; full's
 // is in two literals, the two lines the row was written in, each inside 78 columns.
@@ -1346,6 +1366,13 @@ func (f *Floor) drawYou(fb *engine.FrameBuffer) {
 		if r == "intro" {
 			choices(sh, x0+13, y, introWords, slices.Index(introWords, f.introSet()))
 		}
+		if r == "sound" {
+			chosen := 0
+			if f.mute {
+				chosen = 1
+			}
+			choices(sh, x0+13, y, soundWords, chosen)
+		}
 	}
 	if f.field != nil && f.fieldFor != "plan" {
 		focus = 0
@@ -1366,10 +1393,14 @@ func (f *Floor) drawYou(fb *engine.FrameBuffer) {
 				say(fb, x0+2, l.strip+i, line, dim)
 			}
 		}
+	case rows[f.youSel] == "sound" && f.mute:
+		say(fb, x0+2, l.strip, soundOff, dim)
+	case rows[f.youSel] == "sound":
+		say(fb, x0+2, l.strip, soundOn, dim)
 	}
 	pairs := [][2]string{kWalk, kTab, kHelp, kQuit}
 	switch {
-	case rows[f.youSel] == "intro":
+	case rows[f.youSel] == "intro" || rows[f.youSel] == "sound":
 		pairs = [][2]string{kWalk, kChange, kTab, kHelp, kQuit}
 	case !f.signedIn && f.refused == "":
 		pairs = [][2]string{kSignIn, kWalk, kTab, kHelp, kQuit}
@@ -1442,27 +1473,37 @@ func (f *Floor) keyYou(k engine.Key, press bool) {
 	case engine.KeyUp, 'k':
 		if f.youSel > 0 {
 			f.youSel, f.strip = f.youSel-1, ""
+			f.cue("step")
 		}
 	case engine.KeyDown, 'j':
 		if f.youSel < len(rows)-1 {
 			f.youSel, f.strip = f.youSel+1, ""
+			f.cue("step")
 		}
 	case engine.KeyLeft, 'h', engine.KeyRight, 'l':
-		if rows[f.youSel] != "intro" || !press {
+		if !press {
 			return
 		}
 		d := 1
 		if k == engine.KeyLeft || k == 'h' {
 			d = -1
 		}
-		if i := slices.Index(introWords, f.introSet()) + d; i >= 0 && i < len(introWords) {
-			f.setting = introWords[i]
-			// The title and the reveal are over: what the setting changes now is the cards, as it
-			// is here whether or not floor.json could keep it.
-			f.form = opening(f.word, choose(f.dir, f.setting), day(f.now()), f.version, f.colours == None, f.slow)
+		switch rows[f.youSel] {
+		case "intro":
+			if i := slices.Index(introWords, f.introSet()) + d; i >= 0 && i < len(introWords) {
+				f.setting = introWords[i]
+				// The title and the reveal are over: what the setting changes now is the cards, as
+				// it is here whether or not floor.json could keep it.
+				f.form = opening(f.word, choose(f.dir, f.setting), day(f.now()), f.version, f.colours == None, f.slow)
+				f.cue("step")
+			}
+		case "sound":
+			if off := d > 0; off != f.mute {
+				f.toggleSound() // as M does
+			}
 		}
 	case engine.KeyEnter:
-		if !press || f.busy || rows[f.youSel] == "intro" {
+		if !press || f.busy || rows[f.youSel] == "intro" || rows[f.youSel] == "sound" {
 			return
 		}
 		if !f.signedIn {
@@ -1694,6 +1735,7 @@ func (f *Floor) welcome() {
 	}
 	f.forget() // nothing of a guest's floor is the player's
 	f.askPlayer()
+	f.cue("land")
 	if f.page == pgYou && f.signFrom != pgYou {
 		f.setPage(f.signFrom, false)
 	}
@@ -1750,6 +1792,7 @@ func (f *Floor) step(i int) {
 	i = max(0, min(len(f.tiles)-1, i))
 	if i != f.sel {
 		f.sel, f.moveAt = i, f.t
+		f.cue("step")
 	}
 }
 

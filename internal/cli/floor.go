@@ -70,6 +70,10 @@ func (a *App) Floor(ctx context.Context, screen engine.Config) int {
 
 	s := &asked{a: a}
 	c := a.floorConfig(colours)
+	// Once, before the terminal is asked, and never closed: a game plays its own sound meanwhile.
+	if a.Speaker != nil && isTerminal(a.In) && isTerminal(out) {
+		c.Speaker = a.Speaker(a.env)
+	}
 	var end syscall.Signal
 	c.Intro, c.Word, c.Slow, end = a.opening(colours, out)
 	if end != 0 {

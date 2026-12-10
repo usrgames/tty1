@@ -63,6 +63,10 @@ type App struct {
 	// Probe asks the terminal tty1 is running in what it can do, as a game would at its start.
 	Probe func() (engine.Terminal, error)
 
+	// Speaker starts opening the sound device, for the floor on a terminal, and returns what
+	// plays the floor's sounds on it; getenv reads tty1's environment. Nil plays none.
+	Speaker func(getenv func(string) string) floor.Speaker
+
 	// Manual is tty1's own manual page, as it is written in man/tty1.1.
 	Manual []byte
 

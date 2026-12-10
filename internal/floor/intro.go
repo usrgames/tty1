@@ -43,13 +43,13 @@ const (
 	stillEnd     = 0.35
 )
 
-// Cue points for the sound, which comes in a change of its own. A comment on purpose: nothing
-// reads them yet, and the lint fails a constant nothing reads.
-//
-//	key   0.00 of the reveal   Enter on the title, every form
-//	pad   dFloor               Develop: one tone a voice, as the three come up
-//	land  dCursorAt            Develop's cursor; the last step of short and still
-//	go    0.00 of the card     the card's first frame
+// developCues are Develop's sounds, at their times from Enter: one tone a voice as the three come
+// up, then the cursor. Enter's own, key, is the title's; the short and still forms land as they end;
+// go is the card's first frame.
+var developCues = []struct {
+	at   float64
+	name string
+}{{dFloor, "pad"}, {dCursorAt, "land"}}
 
 // ghost is the cooled sign: half the smear's share of plain.
 var ghost = engine.Mix(glass, plain, 0.12)
@@ -186,9 +186,18 @@ func dimAll(fb *engine.FrameBuffer) {
 
 // revealed ends the reveal once it has run its time, or at a key: in the full form the key is
 // used up, and in the others it goes on to the floor. It says whether the frame's keys are used.
+// Develop's sounds play as their times come, and the short and still forms land as they end; a
+// key that ends the reveal plays none of them.
 func (f *Floor) revealed(in *engine.Input, now time.Time) bool {
-	if now.Sub(f.phaseAt).Seconds() >= revealEnd(f.form) {
+	e := now.Sub(f.phaseAt).Seconds()
+	for ; f.form == Full && f.cued < len(developCues) && developCues[f.cued].at <= e; f.cued++ {
+		f.cue(developCues[f.cued].name)
+	}
+	if e >= revealEnd(f.form) {
 		f.phase = phFloor
+		if f.form != Full {
+			f.cue("land")
+		}
 		return false
 	}
 	for _, e := range in.KeyEvents() {
