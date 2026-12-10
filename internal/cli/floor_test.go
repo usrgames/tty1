@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -271,7 +272,11 @@ func TestASignalToTty1IsPassedToTheGame(t *testing.T) {
 		}()
 		keys.WriteString("\r")
 		<-playing
-		syscall.Kill(os.Getpid(), syscall.SIGINT) // caught while the game plays, as these are
+		// Caught here too, so that it is known to have come, and never ends the test.
+		interrupted := make(chan os.Signal, 1)
+		signal.Notify(interrupted, os.Interrupt)
+		syscall.Kill(os.Getpid(), syscall.SIGINT)
+		<-interrupted
 		syscall.Kill(os.Getpid(), sent)
 		select {
 		case s := <-status:
@@ -284,6 +289,7 @@ func TestASignalToTty1IsPassedToTheGame(t *testing.T) {
 		if n := strings.Count(w.out.String(), leave); n != 1 {
 			t.Errorf("%v: wanted the game's modes turned off once, sent %d times", sent, n)
 		}
+		signal.Stop(interrupted)
 	}
 }
 
