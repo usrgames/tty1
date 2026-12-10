@@ -194,7 +194,7 @@ func TestAGameIsBroughtHomeStartedAndKeptCurrent(t *testing.T) {
 	if status, out, errs := w.run("ls"); status != 0 || out != ls("no") {
 		t.Fatalf("ls before anything is installed = %d\n%s%s\nwant\n%s", status, out, errs, ls("no"))
 	}
-	if status, out, errs := w.run("install", "rustwake"); status != 0 || out != "Bringing rustwake home...\nrustwake is home. Start it with: tty1 rustwake\n" || errs != "" {
+	if status, out, errs := w.run("install", "rustwake"); status != 0 || out != "rustwake is home. Start it with: tty1 rustwake\n" || errs != "Bringing rustwake home...\n" {
 		t.Fatalf("install = %d %q %q", status, out, errs)
 	}
 	w.clean()
@@ -212,7 +212,7 @@ func TestAGameIsBroughtHomeStartedAndKeptCurrent(t *testing.T) {
 	if status, out, errs := w.run("ls"); status != 0 || out != ls("yes, a newer one is out") {
 		t.Errorf("ls with a newer release out = %d\n%s%s\nwant\n%s", status, out, errs, ls("yes, a newer one is out"))
 	}
-	if status, out, errs := w.run("update"); status != 0 || !strings.HasPrefix(out, "Bringing rustwake home...\nrustwake is now v0.2.0, up from v0.1.0.\n") {
+	if status, out, errs := w.run("update"); status != 0 || !strings.HasPrefix(out, "rustwake is now v0.2.0, up from v0.1.0.\n") || !strings.HasPrefix(errs, "Bringing rustwake home...\n") {
 		t.Fatalf("update: status %d\n%s%s", status, out, errs)
 	}
 	w.clean()
@@ -316,7 +316,7 @@ func TestNoReleaseOlderThanTheListIsTaken(t *testing.T) {
 		w := newWorld(t)
 		w.publish("rustwake", "v0.1.0", rel{})
 		w.listAt("rustwake", listed)
-		if status, _, errs := w.run("install", "rustwake"); status != 0 || errs != "" {
+		if status, _, errs := w.run("install", "rustwake"); status != 0 || errs != "Bringing rustwake home...\n" {
 			t.Errorf("listed at %s: wanted v0.1.0 installed without a word, got %d: %s", listed, status, errs)
 		}
 	}
@@ -344,7 +344,7 @@ func TestNoReleaseOlderThanTheListIsTaken(t *testing.T) {
 		w := newWorld(t)
 		w.publish("rustwake", "v0.1.0", rel{})
 		list(w)
-		if status, _, errs := w.run("install", "rustwake"); status != 0 || errs != "" {
+		if status, _, errs := w.run("install", "rustwake"); status != 0 || errs != "Bringing rustwake home...\n" {
 			t.Errorf("wanted v0.1.0 installed without a word, got %d: %s", status, errs)
 		}
 	}
@@ -560,7 +560,8 @@ func TestAGameStartsByItsNameAndComesHomeOnTheWay(t *testing.T) {
 		w := newWorld(t)
 		w.publish("rustwake", "v0.1.0", rel{})
 		args := append(slices.Clone(command), "--fast", "two words")
-		if status, out, errs := w.run(args...); status != 0 || out != "Bringing rustwake home...\nrustwake v0.1.0 --fast two words\n" || errs != "" {
+		// The download is said on the standard error, so that what the game prints is its own.
+		if status, out, errs := w.run(args...); status != 0 || out != "rustwake v0.1.0 --fast two words\n" || errs != "Bringing rustwake home...\n" {
 			t.Errorf("%v on an empty shelf = %d %q %q, want it brought home and started", args, status, out, errs)
 		}
 		if v, _ := w.app.Shelf.Version("rustwake"); v != "v0.1.0" {
@@ -582,7 +583,7 @@ func TestAGameStartsByItsNameAndComesHomeOnTheWay(t *testing.T) {
 	w := newWorld(t)
 	w.files["/etc/games.json"] = []byte(withPutt)
 	merryround(t, w, "v0.1.0")
-	if status, out, errs := w.run("putt", "-mute"); status != 0 || out != "Bringing putt home...\nmerryround v0.1.0 -mute putt\n" || errs != "" {
+	if status, out, errs := w.run("putt", "-mute"); status != 0 || out != "merryround v0.1.0 -mute putt\n" || errs != "Bringing putt home...\n" {
 		t.Errorf("putt on an empty shelf = %d %q %q", status, out, errs)
 	}
 
@@ -624,14 +625,42 @@ func TestAWordThatNamesNoGameBringsNothingHome(t *testing.T) {
 		}
 	}
 
-	delete(w.files, "/etc/games.json")
-	for _, args := range [][]string{{"rustwake"}, {"run", "rustwake"}} {
-		status, out, errs := w.run(args...)
-		if status != 1 || out != "" || !strings.HasPrefix(unfit(errs), "The list of games could not be read, so rustwake was not brought home: ") {
-			t.Errorf("%v with no list = %d %q %q, want it said plainly", args, status, out, errs)
-		}
-	}
 	if asked != 0 || len(w.app.Shelf.Installed()) != 0 {
 		t.Errorf("%d requests for releases and %v on the shelf, want none of either", asked, w.app.Shelf.Installed())
+	}
+
+	// With no network, a word not home may be a game or a slip of the fingers: tty1 NAME takes it
+	// as a command line it does not understand, and tty1 run says why it brought nothing home.
+	w.app.Net.Site, w.app.Net.Releases = "http://127.0.0.1:9", "http://127.0.0.1:9"
+	for _, tt := range []struct {
+		args   []string
+		status int
+		errs   string
+	}{
+		{[]string{"lss"}, 2, "tty1 does not know \"lss\", and could not read the list of games to look for it. tty1 help shows what it can do. "},
+		{[]string{"rustwake", "--fast"}, 2, "tty1 does not know \"rustwake\", and could not read the list of games to look for it. tty1 help shows what it can do. "},
+		{[]string{"run", "rustwake"}, 1, "The list of games could not be read, so rustwake was not brought home: 127.0.0.1:9 could not be reached: "},
+	} {
+		status, out, errs := w.run(tt.args...)
+		if status != tt.status || out != "" || !strings.HasPrefix(unfit(errs), tt.errs) || tt.status == 2 && unfit(errs) != tt.errs {
+			t.Errorf("%v with no network = %d %q %q, want %d %q", tt.args, status, out, errs, tt.status, tt.errs)
+		}
+	}
+	if installed := w.app.Shelf.Installed(); len(installed) != 0 {
+		t.Errorf("%v on the shelf with no network, want nothing", installed)
+	}
+}
+
+// A game may have a command's name, and the command is what that name runs: such a game is
+// started by tty1 run, and the line that says it is home says so.
+func TestAGameNamedAsACommandStartsByRun(t *testing.T) {
+	w := newWorld(t)
+	w.publish("doctor", "v0.1.0", rel{})
+	w.list("doctor")
+	if status, out, errs := w.run("install", "doctor"); status != 0 || out != "doctor is home. Start it with: tty1 run doctor\n" || errs != "Bringing doctor home...\n" {
+		t.Errorf("install doctor = %d %q %q", status, out, errs)
+	}
+	if status, out, errs := w.run("run", "doctor", "-x"); status != 0 || out != "doctor v0.1.0 -x\n" {
+		t.Errorf("run doctor = %d %q %q", status, out, errs)
 	}
 }

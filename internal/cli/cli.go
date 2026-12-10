@@ -69,6 +69,15 @@ type App struct {
 // being installed as a game: a program of the studio's that is no game is added here.
 var reserved = map[string]bool{"tty1": true, "arcade": true, "relay": true}
 
+// commands are tty1's own commands that a game's name could also be. Run takes them before any
+// game, so a game of one of these names starts by tty1 run. A test holds this to Run.
+var commands = map[string]bool{
+	"help": true, "version": true, "ls": true, "install": true, "update": true, "run": true,
+	"man": true, "doctor": true, "login": true, "logout": true, "whoami": true, "who": true,
+	"profile": true, "scores": true, "card": true, "prizes": true, "redeem": true, "use": true,
+	"plan": true, "account": true,
+}
+
 // atOnce is how many games ls asks about at the same time.
 const atOnce = 8
 
@@ -576,7 +585,8 @@ func (a *App) bring(ctx context.Context, name string, mustHave bool, said io.Wri
 		}
 	}
 
-	fmt.Fprintf(a.Out, "Bringing %s home...\n", name)
+	// On the standard error, so that it is never part of what a game started next prints.
+	fmt.Fprintf(a.Err, "Bringing %s home...\n", name)
 	stage, err := a.fetch(ctx, program, name, m)
 	if err != nil {
 		return err
@@ -588,7 +598,11 @@ func (a *App) bring(ctx context.Context, name string, mustHave bool, said io.Wri
 	if installed {
 		fmt.Fprintf(said, "%s is now %s, up from %s.\n", name, newest, Clean(have))
 	} else {
-		fmt.Fprintf(said, "%s is home. Start it with: tty1 %s\n", name, name)
+		how := name
+		if commands[name] {
+			how = "run " + name
+		}
+		fmt.Fprintf(said, "%s is home. Start it with: tty1 %s\n", name, how)
 	}
 	return keep()
 }
@@ -732,6 +746,10 @@ func (a *App) play(ctx context.Context, name string, args []string) int {
 	if errors.As(err, new(notAGame)) {
 		return a.misuse(fmt.Sprintf("tty1 does not know %q.", name))
 	}
+	// With no list, a word may be a game or a slip of the fingers: it is not taken for a game.
+	if errors.As(err, new(noList)) {
+		return a.misuse(fmt.Sprintf("tty1 does not know %q, and could not read the list of games to look for it.", name))
+	}
 	if err != nil {
 		return a.status(err)
 	}
@@ -750,6 +768,9 @@ func (a *App) run(ctx context.Context, name string, args []string) int {
 // notAGame is why a name starts nothing when no game has it.
 type notAGame struct{ error }
 
+// noList is why a name that is not home starts nothing when the list of games cannot be read.
+type noList struct{ error }
+
 // ready returns the installed program that starts a game, bringing it home first if it is not.
 // Only a game the site's list names is brought home, so a word nothing names downloads nothing;
 // with no list, nothing is brought home.
@@ -765,7 +786,7 @@ func (a *App) ready(ctx context.Context, name string) (string, error) {
 	}
 	games, all, err := a.games(ctx)
 	if err != nil {
-		return "", fmt.Errorf("The list of games could not be read, so %s was not brought home: %w.", name, err)
+		return "", noList{fmt.Errorf("The list of games could not be read, so %s was not brought home: %w.", name, err)}
 	}
 	rows, _ := usable(games, all)
 	if !slices.ContainsFunc(games, func(g fetch.Game) bool { return g.Name == name }) && !slices.ContainsFunc(rows, func(r fetch.Row) bool { return r.Name == name }) {

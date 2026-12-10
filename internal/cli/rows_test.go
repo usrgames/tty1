@@ -258,7 +258,7 @@ func TestAGameOfAProgramStartsItWithNoNetwork(t *testing.T) {
 	w := newWorld(t)
 	w.files["/etc/games.json"] = []byte(withRows)
 	merryround(t, w, "v0.1.0")
-	if status, out, errs := w.run("install", "ringroll"); status != 0 || out != "Bringing ringroll home...\nringroll is home. Start it with: tty1 ringroll\n" || errs != "" {
+	if status, out, errs := w.run("install", "ringroll"); status != 0 || out != "ringroll is home. Start it with: tty1 ringroll\n" || errs != "Bringing ringroll home...\n" {
 		t.Fatalf("install ringroll = %d %q %q", status, out, errs)
 	}
 	if rows, _ := os.ReadFile(filepath.Join(w.app.Shelf.Dir(), "games", "merryround", "rows.json")); string(rows) != `["round","ringroll"]` {
@@ -336,7 +336,7 @@ func TestRowsAreKeptBesideTheirProgram(t *testing.T) {
 
 	merryround(t, w, "v0.2.0")
 	delete(w.files, "/etc/games.json")
-	if status, out, errs := w.run("update", "ringroll"); status != 0 || out != "Bringing ringroll home...\nringroll is now v0.2.0, up from v0.1.0.\n" || !strings.Contains(errs, "could not read the list of games") {
+	if status, out, errs := w.run("update", "ringroll"); status != 0 || out != "ringroll is now v0.2.0, up from v0.1.0.\n" || !strings.Contains(errs, "could not read the list of games") || !strings.HasSuffix(errs, "Bringing ringroll home...\n") {
 		t.Errorf("update ringroll with no list = %d %q %q", status, out, errs)
 	}
 	if _, out, _ := w.run("run", "ringroll"); out != "merryround v0.2.0 ringroll\n" {

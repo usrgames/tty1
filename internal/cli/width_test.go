@@ -7,12 +7,16 @@ import (
 	"go/parser"
 	"go/printer"
 	"go/token"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"unicode"
 	"unicode/utf8"
+
+	"usr.games/tty1/internal/fetch"
 )
 
 // The longest real value of each thing a line of tty1's is made from, by the expression that
@@ -21,6 +25,7 @@ import (
 var longest = map[string]string{
 	// games, and what is said of them
 	"name": strings.Repeat("g", 16), "called": strings.Repeat("g", 16), "cmd": strings.Repeat("g", 16),
+	"how":  "run " + strings.Repeat("g", 16),
 	"game": strings.Repeat("g", 16), "p.Game": strings.Repeat("g", 16), "g.Game": strings.Repeat("g", 16),
 	"b.Game": strings.Repeat("g", 16), "b.Stamp": "played",
 	// versions: a release's, and tty1's own as go install stamps it
@@ -262,5 +267,34 @@ func TestAnErrorIsPrintedAsASentence(t *testing.T) {
 		if got := printed(errors.New(in)); got != want {
 			t.Errorf("printed(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+// commands is the list of the names Run takes before a game's, as Run's own cases give them.
+func TestCommandsAreTheNamesRunTakes(t *testing.T) {
+	file, err := parser.ParseFile(token.NewFileSet(), "cli.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	taken := map[string]bool{}
+	for _, decl := range file.Decls {
+		if fn, ok := decl.(*ast.FuncDecl); ok && fn.Name.Name == "Run" {
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if c, ok := n.(*ast.CaseClause); ok {
+					for _, e := range c.List {
+						// Only a case that could be a game's name: -h and --help never are.
+						if lit, ok := e.(*ast.BasicLit); ok {
+							if name, _ := strconv.Unquote(lit.Value); fetch.Name(name) {
+								taken[name] = true
+							}
+						}
+					}
+				}
+				return true
+			})
+		}
+	}
+	if len(taken) < 10 || !maps.Equal(taken, commands) {
+		t.Errorf("Run takes %v before a game, and commands holds %v", slices.Sorted(maps.Keys(taken)), slices.Sorted(maps.Keys(commands)))
 	}
 }
