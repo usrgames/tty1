@@ -22,7 +22,7 @@ import (
 
 // leave is what a game turns off as it ends: its colours, the keyboard protocol it pushed, focus,
 // mouse and paste reports, the hidden cursor, wrapping and its screen. tty1 sends it after a game
-// that did not end by itself, which had no chance to.
+// a signal ended, which had no chance to.
 const leave = "\x1b[0m\x1b[<u\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?2004l\x1b[?25h\x1b[?7h\x1b[?1049l"
 
 // Floor opens the floor, tty1 alone in a terminal: Enter there starts a game as a child of tty1,
@@ -53,47 +53,77 @@ func (a *App) Floor(ctx context.Context, screen engine.Config) int {
 		if game == "" {
 			return 0
 		}
-		stay, err := a.child(ctx, game)
+		end, err := a.child(ctx, game)
 		if terr == nil {
 			_ = term.Restore(fd, saved) // the floor's Run starts from it, whether or not it took
 		}
-		if !stay {
-			return 0
+		if end != 0 {
+			return 128 + int(end) // as the signal would have ended tty1
 		}
 		f.Back(game, err)
 	}
 }
 
-// child starts a game from the floor and waits for it to end, saying whether the floor opens
-// again: not if tty1 was told to end while the game played.
-func (a *App) child(ctx context.Context, game string) (bool, error) {
+// child starts a game from the floor and waits for it to end. A SIGTERM or SIGHUP tty1 is sent
+// meanwhile is passed on to the game and returned once it has ended, and the floor does not open
+// again. Its error says why the game could not start, or that it ended with an error.
+func (a *App) child(ctx context.Context, game string) (syscall.Signal, error) {
 	program, ok := a.home(game)
 	if !ok {
-		return true, fmt.Errorf("%s is not home.", game)
+		return 0, fmt.Errorf("%s is not home.", game)
 	}
 	// The game has the terminal: a key that stops a program stops the game, and tty1 waits for it.
 	sig := make(chan os.Signal, 4)
 	signal.Notify(sig, os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
 	defer signal.Stop(sig)
-	cut := false // the game ran and did not end by itself
+	var told syscall.Signal
+	ending := func(s os.Signal) bool {
+		if s != syscall.SIGTERM && s != syscall.SIGHUP {
+			return false
+		}
+		told = s.(syscall.Signal)
+		return true
+	}
+	pass, played, watched := make(chan os.Signal, 4), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(watched)
+		for {
+			select {
+			case s := <-sig:
+				if ending(s) {
+					select {
+					case pass <- s:
+					default: // the game has more than it can be waiting for
+					}
+				}
+			case <-played:
+				return
+			}
+		}
+	}()
+	status := 0
 	b := *a
 	b.Exec = func(path string, args, env []string) error {
-		clean, err := a.Child(path, args, append(env, "TTY1_FLOOR=1"))
-		cut = err == nil && !clean
+		var err error
+		status, err = a.Child(path, args, append(env, "TTY1_FLOOR=1"), pass)
 		return err
 	}
 	err := b.start(ctx, game, program, nil)
-	if cut {
-		io.WriteString(a.Out, leave)
+	close(played)
+	<-watched
+	switch {
+	case err != nil:
+	case status < 0:
+		io.WriteString(a.Out, leave) // a signal ended it before it could
+	case status > 0:
+		err = fmt.Errorf("%s ended with an error: exit status %d.", game, status)
 	}
 	for {
 		select {
 		case s := <-sig:
-			if s == syscall.SIGTERM || s == syscall.SIGHUP {
-				return false, err
-			}
+			ending(s) // with the game gone, tty1 ends in its place
 		default:
-			return true, err
+			return told, err
 		}
 	}
 }

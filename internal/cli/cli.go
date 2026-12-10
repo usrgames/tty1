@@ -50,10 +50,10 @@ type App struct {
 	// Exec starts a game in this process's place, with env as its environment, so that the game
 	// has the terminal to itself.
 	Exec func(program string, args, env []string) error
-	// Child starts a game as Exec does but as a child of tty1's, for the floor, and waits for it
-	// to end, saying whether it ended by itself with nothing wrong. Its error is one the game could
-	// not be started for.
-	Child func(program string, args, env []string) (clean bool, err error)
+	// Child starts a game as Exec does but as a child of tty1's, for the floor, passes it each
+	// signal sent on signals, and waits for it to end. It returns the game's exit status, -1 if a
+	// signal ended it; its error is one the game could not be started for.
+	Child func(program string, args, env []string, signals <-chan os.Signal) (status int, err error)
 	// Environ is this process's environment, which a program tty1 starts is given.
 	Environ []string
 

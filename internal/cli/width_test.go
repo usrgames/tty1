@@ -41,6 +41,7 @@ var longest = map[string]string{
 	"err":       "relay.usr.games could not be reached: dial tcp: lookup relay.usr.games: no such host",
 	"unlisted":  "usr.games could not be reached: dial tcp: lookup usr.games: no such host",
 	"said(err)": "No code is waiting for that email, or it ended; ask for a new one.",
+	"status":    "255", // a game's exit status
 	"why":       "tty1 was stopped before the arcade answered, so it", "whether": "the session ended at the arcade too",
 	"look": "If not, it ends by itself after 180 days unused.",
 	`a.changed(told, "the session ended at the arcade too", "If not, it ends by itself after 180 days unused.").Error()`: "tty1 was stopped before the arcade answered, so it cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused.",
