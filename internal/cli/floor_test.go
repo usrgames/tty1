@@ -1181,7 +1181,8 @@ func TestRunAndAGameByNameOffATerminalStartNoCard(t *testing.T) {
 }
 
 // tty1 NAME on a terminal shows the game's card, starts the game as its child on the card's
-// still, says on the card what tty1 run would print, and ends with the game's status.
+// still, says on the card what tty1 run would print, and ends with the game's status; Esc on the
+// card ends it with none.
 func TestAGameByNameOnATerminalGoesThroughItsCard(t *testing.T) {
 	w, _ := signedInAs(t, "ada")
 	onTheFloor(t, w)
@@ -1225,5 +1226,16 @@ func TestAGameByNameOnATerminalGoesThroughItsCard(t *testing.T) {
 	data, _ := os.ReadFile(filepath.Join(w.app.Shelf.Dir(), "floor.json"))
 	if strings.Contains(string(data), "intro") {
 		t.Errorf("tty1 NAME wrote the intro's day: %s", data)
+	}
+
+	// Esc on the card goes back to the shell, and the game does not start.
+	started := false
+	w.app.Child = func(string, []string, []string, <-chan os.Signal) (int, error) {
+		started = true
+		return 3, nil
+	}
+	keys.WriteString("\x1b")
+	if status := w.app.Run(context.Background(), []string{"rustwake"}); status != 0 || started {
+		t.Errorf("Esc on the card: wanted status 0 and no game, got %d, started %v", status, started)
 	}
 }

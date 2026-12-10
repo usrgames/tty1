@@ -65,13 +65,13 @@ func TestACardEndsAtHalfASecondOnAFastToken(t *testing.T) {
 	if err := a.answered(t, 0); err != nil {
 		t.Fatalf("the card ended at its first frame: %v", err)
 	}
-	if err := a.update(cardLeast - 0.01); err != nil {
+	if err := a.update(0.49); err != nil {
 		t.Fatalf("the card ended before half a second: %v", err)
 	}
 	if a.glass.Len() != 0 {
 		t.Fatalf("wanted nothing written to the terminal while the card shows, got %q", a.glass.String())
 	}
-	if err := a.update(cardLeast); !errors.Is(err, engine.ErrQuit) || a.k.Stopped() || len(a.k.Still()) == 0 {
+	if err := a.update(0.5); !errors.Is(err, engine.ErrQuit) || a.k.Stopped() || len(a.k.Still()) == 0 {
 		t.Fatalf("wanted the card to end for its game at half a second, got %v, stopped %v", err, a.k.Stopped())
 	}
 	if a.glass.String() != syncBegin {

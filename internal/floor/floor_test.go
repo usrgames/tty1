@@ -516,6 +516,7 @@ func (h *house) Token(ctx context.Context, game string) []string {
 		select {
 		case <-wait:
 		case <-ctx.Done():
+			h.note("token " + game + " stopped")
 			return nil
 		}
 	}
@@ -637,6 +638,8 @@ func TestAGameComingHomeSaysSoAndEscStopsIt(t *testing.T) {
 			return ctx.Err()
 		}
 	}}
+	token := make(chan struct{}) // the token too is still on its way at Esc
+	h.token = token
 	tr := open(t, h, t.TempDir(), 80, 24, True)
 	tr.until("the list", shows("putt(6)"))
 	tr.press(engine.KeyDown)
@@ -659,10 +662,19 @@ func TestAGameComingHomeSaysSoAndEscStopsIt(t *testing.T) {
 	if tr.f.Play() != "" || strings.Contains(screen, "Esc stop") || !strings.Contains(screen, "putt(6)") {
 		t.Errorf("wanted the floor again, nothing started and no Esc after a stop, got %q and\n%s", tr.f.Play(), screen)
 	}
+	tr.until("the token's call stopped", func(string) bool { return h.count("token putt stopped") == 1 })
 
 	// Again, and this time it comes home and starts.
+	close(token)
 	tr.press(engine.KeyEnter)
 	<-asked
+	// Its token answered and more than half a second gone, its card still waits for the game.
+	for end := time.Now().Add(700 * time.Millisecond); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+		tr.frame()
+	}
+	if tr.f.Play() != "" {
+		t.Fatalf("wanted the card to wait for the game to come home, got %q started", tr.f.Play())
+	}
 	carry <- nil
 	tr.started()
 	if tr.f.Play() != "putt" {

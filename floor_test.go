@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -28,6 +29,7 @@ type playing struct {
 	cmd    *exec.Cmd
 	done   chan error // tty1's end
 	child  int        // putt's process
+	modes  string     // where putt kept the terminal's modes as it found them
 }
 
 // play opens the floor on a terminal, past its title, and starts putt there, which takes the
@@ -45,11 +47,12 @@ func play(t *testing.T) *playing {
 	}
 	home := t.TempDir()
 	game, pid := filepath.Join(home, "games", "putt"), filepath.Join(home, "pid")
+	p.modes = filepath.Join(home, "modes")
 	if err := os.MkdirAll(game, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(game, "manifest.json"), []byte(`{"version": "v1.0.0"}`), 0o644)
-	script := "#!/bin/sh\nstty raw -echo\nprintf '\\033[?1049h\\033[?25l'\necho $$ > " + pid + ".new\nmv " + pid + ".new " + pid + "\nexec sleep 60\n"
+	script := "#!/bin/sh\nstty -a > " + p.modes + "\nstty raw -echo\nprintf '\\033[?1049h\\033[?25l'\necho $$ > " + pid + ".new\nmv " + pid + ".new " + pid + "\nexec sleep 60\n"
 	if err := os.WriteFile(filepath.Join(game, "putt"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +121,16 @@ func TestTheTerminalIsRestoredAfterAGameIsKilled(t *testing.T) {
 	p.master.WriteString("q")
 	if status := p.ended(t); status != 0 {
 		t.Errorf("wanted status 0 at Q, got %d", status)
+	}
+}
+
+// The game starts on the terminal tty1 held raw across the gap after its card, so that nothing
+// typed then shows over the card's still.
+func TestAGameStartsOnTheTerminalHeldRaw(t *testing.T) {
+	p := play(t)
+	modes, _ := os.ReadFile(p.modes)
+	if fields := strings.Fields(string(modes)); !slices.Contains(fields, "-icanon") || !slices.Contains(fields, "-echo") {
+		t.Errorf("wanted the game started on a raw terminal, found it\n%s", modes)
 	}
 }
 

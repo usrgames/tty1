@@ -111,7 +111,7 @@ func TestTheFormsFileIsKeptBesideTheFloors(t *testing.T) {
 }
 
 // The day is marked when Enter starts Develop, and only then: Q on the title leaves it unmarked,
-// as does a form that is not full.
+// as does a form that is not full, all the way to the floor.
 func TestTheDayIsMarkedWhenEnterStartsDevelop(t *testing.T) {
 	for _, c := range []struct {
 		form Form
@@ -130,6 +130,12 @@ func TestTheDayIsMarkedWhenEnterStartsDevelop(t *testing.T) {
 		tr.press(c.key)
 		if s := load(tr.f.dir); s.IntroDay != c.want || c.want != "" && s.IntroVersion != "v0.10.0" {
 			t.Errorf("form %d, key %v: wanted the day %q marked, got %+v", c.form, c.key, c.want, s)
+		}
+		if c.want == "" && c.key == engine.KeyEnter {
+			tr.after(10) // the floor
+			if s := load(tr.f.dir); s.IntroDay != "" || tr.f.phase != phFloor {
+				t.Errorf("form %d: wanted the floor with the day unmarked, got phase %d and %+v", c.form, tr.f.phase, s)
+			}
 		}
 	}
 }
