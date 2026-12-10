@@ -442,13 +442,13 @@ func TestScoresAreAPlayersAndAskedOfTheGamesDrawn(t *testing.T) {
 	for i := range 9 {
 		rows = append(rows, Row{Name: []string{"breakshot", "putt", "rustwake"}[i%3] + strings.Repeat("x", i/3), Listed: true, Ready: true})
 	}
-	player := &house{list: rows, handle: "kyro", mark: "★", boards: map[string]arcade.Board{
-		"breakshot": {Day: "2026-12-09", Board: []arcade.Placing{{Rank: 1, Handle: "ana", Score: 12}}, You: &arcade.Placing{Rank: 3, Handle: "kyro", Score: 30}},
+	player := &house{list: rows, handle: "ada", mark: "★", boards: map[string]arcade.Board{
+		"breakshot": {Day: "2026-12-09", Board: []arcade.Placing{{Rank: 1, Handle: "ana", Score: 12}}, You: &arcade.Placing{Rank: 3, Handle: "ada", Score: 30}},
 		"putt":      {Day: "2026-12-09", Board: []arcade.Placing{{Rank: 1, Handle: "ana", Score: 31}}},
 	}}
 	tr = open(t, player, t.TempDir(), 80, 24, True)
 	screen = tr.until("the scores", shows("best 12"))
-	for _, want := range []string{"kyro ★", "wed 9 dec", "yours 30"} {
+	for _, want := range []string{"ada ★", "wed 9 dec", "yours 30"} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("wanted %q, got\n%s", want, screen)
 		}
@@ -480,7 +480,7 @@ func TestTheArcadesDayTurnsOverOnAnOpenFloor(t *testing.T) {
 	dir := t.TempDir()
 	Started(dir, "breakshot", day9)
 	now := day9
-	h := &house{list: three(), handle: "kyro", boards: map[string]arcade.Board{
+	h := &house{list: three(), handle: "ada", boards: map[string]arcade.Board{
 		"breakshot": {Day: "2026-12-09", Board: []arcade.Placing{{Rank: 1, Handle: "ana", Score: 12}}},
 	}}
 	f := New(h, Config{Dir: dir, Now: func() time.Time { return now }, Colours: True})
@@ -504,25 +504,25 @@ func TestTheArcadesDayTurnsOverOnAnOpenFloor(t *testing.T) {
 
 // The arcade saying the session ended makes the floor a guest's.
 func TestAnEndedSessionShowsAGuestsFloor(t *testing.T) {
-	h := &house{list: three(), handle: "kyro", arcade: &arcade.Error{Kind: "session", Words: "not signed in"}}
+	h := &house{list: three(), handle: "ada", arcade: &arcade.Error{Kind: "session", Words: "not signed in"}}
 	tr := open(t, h, t.TempDir(), 120, 40, True)
 	screen := tr.until("the asking", func(string) bool { return h.count("mark") > 0 && h.count("stamps") > 0 })
-	if strings.Contains(screen, "kyro") || strings.Contains(screen, "did not answer") {
+	if strings.Contains(screen, "ada") || strings.Contains(screen, "did not answer") {
 		t.Errorf("wanted a guest's floor and no complaint, got\n%s", screen)
 	}
 }
 
 // A player who signed out while a game played comes back to a guest's floor.
 func TestSigningOutInAGameLeavesAGuestsFloor(t *testing.T) {
-	h := &house{list: three(), handle: "kyro", mark: "★", boards: map[string]arcade.Board{
+	h := &house{list: three(), handle: "ada", mark: "★", boards: map[string]arcade.Board{
 		"breakshot": {Day: "2026-12-09", Board: []arcade.Placing{{Rank: 1, Handle: "ana", Score: 12}}},
 	}}
 	tr := open(t, h, t.TempDir(), 80, 24, True)
-	tr.until("the player's floor", func(s string) bool { return strings.Contains(s, "best 12") && strings.Contains(s, "kyro ★") })
+	tr.until("the player's floor", func(s string) bool { return strings.Contains(s, "best 12") && strings.Contains(s, "ada ★") })
 	h.handle = ""
 	tr.f.Back("breakshot", nil)
 	tr.frame()
-	if screen := tr.fb.String(); strings.Contains(screen, "kyro") || strings.Contains(screen, "★") || strings.Contains(screen, "best") {
+	if screen := tr.fb.String(); strings.Contains(screen, "ada") || strings.Contains(screen, "★") || strings.Contains(screen, "best") {
 		t.Errorf("wanted a guest's floor after signing out, got\n%s", screen)
 	}
 	// Signed in again in a later game, as anyone, the boards are asked again for them.
@@ -535,7 +535,7 @@ func TestSigningOutInAGameLeavesAGuestsFloor(t *testing.T) {
 // Without the network the games home still show and play, and the floor says the arcade did
 // not answer.
 func TestWithNoNetworkTheGamesHomeStillPlay(t *testing.T) {
-	h := &house{home: []Row{{Name: "rustwake", Ready: true}}, listErr: fetch.ErrUnreachable, handle: "kyro", arcade: arcade.ErrUnreachable}
+	h := &house{home: []Row{{Name: "rustwake", Ready: true}}, listErr: fetch.ErrUnreachable, handle: "ada", arcade: arcade.ErrUnreachable}
 	tr := open(t, h, t.TempDir(), 80, 24, True)
 	screen := tr.until("the line", shows("The arcade did not answer. The games here still play."))
 	if !strings.Contains(screen, "rustwake(6)") {

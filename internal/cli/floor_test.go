@@ -133,11 +133,11 @@ func (wk *walk) listed(w *world, n int) string {
 // testdata: run with -update to write them anew, and read what changed.
 func TestTheFloorAtThreeSizes(t *testing.T) {
 	for _, size := range [][2]int{{80, 24}, {120, 40}, {60, 16}} {
-		w, f := signedInAs(t, "kyro")
+		w, f := signedInAs(t, "ada")
 		onTheFloor(t, w)
 		f.mu.Lock()
 		f.marks["player@example.com"] = "★"
-		f.boards["rustwake"] = map[string]any{"day": "2026-12-09", "board": []any{map[string]any{"rank": 1, "handle": "ana", "score": 12}}, "you": map[string]any{"rank": 3, "handle": "kyro", "score": 30}}
+		f.boards["rustwake"] = map[string]any{"day": "2026-12-09", "board": []any{map[string]any{"rank": 1, "handle": "ana", "score": 12}}, "you": map[string]any{"rank": 3, "handle": "ada", "score": 30}}
 		f.stamps = map[string]any{"has": map[string]any{"rustwake": []string{"played", "par", "ace"}}, "yours": []any{map[string]string{"game": "rustwake", "stamp": "played", "day": "2026-12-09"}}}
 		f.mu.Unlock()
 		wk := w.floor(size[0], size[1])
@@ -148,7 +148,7 @@ func TestTheFloorAtThreeSizes(t *testing.T) {
 					return false
 				}
 			}
-			return strings.Contains(s, "best 12") && strings.Contains(s, "●○○") && strings.Contains(s, "kyro ★")
+			return strings.Contains(s, "best 12") && strings.Contains(s, "●○○") && strings.Contains(s, "ada ★")
 		})
 		file := filepath.Join("testdata", fmt.Sprintf("floor-%dx%d.txt", size[0], size[1]))
 		if *update {
@@ -166,7 +166,7 @@ func TestTheFloorAtThreeSizes(t *testing.T) {
 		}
 		// The arcade is asked for the player's mark and stamps once, and each board drawn once.
 		scores := f.asked("GET /v2/scores/")
-		if len(f.asked("GET /v2/profile/kyro")) != 1 || len(f.asked("GET /v2/stamps")) != 1 || len(scores) == 0 || len(scores) != len(slices.Compact(slices.Sorted(slices.Values(scores)))) {
+		if len(f.asked("GET /v2/profile/ada")) != 1 || len(f.asked("GET /v2/stamps")) != 1 || len(scores) == 0 || len(scores) != len(slices.Compact(slices.Sorted(slices.Values(scores)))) {
 			t.Errorf("at %dx%d the arcade was asked %v", size[0], size[1], f.calls)
 		}
 	}
@@ -421,7 +421,7 @@ func TestADownloadTellsHowMuchHasCome(t *testing.T) {
 
 // A session the arcade says has ended is forgotten, and the floor is a guest's.
 func TestAnEndedSessionIsForgottenOnTheFloor(t *testing.T) {
-	w, f := signedInAs(t, "kyro")
+	w, f := signedInAs(t, "ada")
 	onTheFloor(t, w)
 	f.mu.Lock()
 	clear(f.tokens)
@@ -431,7 +431,7 @@ func TestAnEndedSessionIsForgottenOnTheFloor(t *testing.T) {
 		_, ok := w.session()
 		return !ok
 	})
-	if strings.Contains(screen, "kyro") {
+	if strings.Contains(screen, "ada") {
 		t.Errorf("wanted a guest's header, got\n%s", strings.SplitN(screen, "\n", 3)[1])
 	}
 }
