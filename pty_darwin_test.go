@@ -10,6 +10,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// getTermios is the request that reads a terminal's settings.
+const getTermios = unix.TIOCGETA
+
 // openPty returns both ends of a new pseudo-terminal, closed with the test. It is the helper
 // glonk's own tests use.
 func openPty(t *testing.T) (master, slave *os.File) {

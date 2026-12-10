@@ -1,6 +1,7 @@
 // Command tty1 is the usr.games launcher: it brings the games home, keeps them current, and
-// starts them.
+// starts them. Alone in a terminal it opens the floor, a wall of the games to walk and play.
 //
+//	tty1
 //	tty1 ls
 //	tty1 rustwake
 //	tty1 install rustwake
@@ -21,6 +22,7 @@ import (
 	_ "embed"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"runtime"
@@ -29,6 +31,7 @@ import (
 	"time"
 
 	"glonk.dev/engine"
+	"golang.org/x/term"
 
 	"usr.games/tty1/internal/arcade"
 	"usr.games/tty1/internal/cli"
@@ -83,12 +86,27 @@ func main() {
 		Version: v, Released: released, Self: self,
 		// The game takes this process's place: it gets the terminal, the signals and the exit
 		// status with no tty1 left standing between.
-		Exec:    func(program string, args, env []string) error { return syscall.Exec(program, args, env) },
+		Exec: func(program string, args, env []string) error { return syscall.Exec(program, args, env) },
+		// From the floor a game is tty1's child, on the same terminal, and the floor comes back
+		// however it ended.
+		Child: func(program string, args, env []string) (bool, error) {
+			cmd := &exec.Cmd{Path: program, Args: args, Env: env, Stdin: os.Stdin, Stdout: os.Stdout, Stderr: os.Stderr}
+			if err := cmd.Start(); err != nil {
+				return false, err
+			}
+			return cmd.Wait() == nil, nil
+		},
 		Environ: os.Environ(),
 		Relay:   or("TTY1_RELAY", arcade.Relay),
-		// The one thing tty1 asks of glonk: the question a game asks its terminal as it starts.
+		// What a game asks its terminal as it starts, for tty1 doctor.
 		Probe:  func() (engine.Terminal, error) { return engine.Probe(engine.Config{}) },
 		Manual: manual,
+	}
+	if len(os.Args) == 1 && term.IsTerminal(int(os.Stdin.Fd())) && term.IsTerminal(int(os.Stdout.Fd())) {
+		// The floor's Run catches the signals that end it, which it cannot while they are
+		// caught here.
+		stop()
+		os.Exit(app.Floor(context.Background(), engine.Config{}))
 	}
 	os.Exit(app.Run(ctx, os.Args[1:]))
 }

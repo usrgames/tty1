@@ -1,0 +1,644 @@
+package floor
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"glonk.dev/engine"
+
+	"usr.games/tty1/internal/arcade"
+	"usr.games/tty1/internal/fetch"
+)
+
+// still returns a PNG of w by h, striped so that its half blocks show.
+func still(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			img.Set(x, y, color.RGBA{uint8(x), uint8(40 * (y % 6)), 90, 255})
+		}
+	}
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// A still is the site's and not trusted: only a PNG of a sane size and weight is decoded, and
+// its size is read from its header first.
+func TestOnlyAStillOfASaneSizeIsDecoded(t *testing.T) {
+	if pic, err := decode(still(t, 132, 68)); err != nil || pic.Width() != 132 || pic.Height() != 68 {
+		t.Fatalf("a still of 132 by 68: got %v", err)
+	}
+	var gifs bytes.Buffer
+	gif.Encode(&gifs, image.NewPaletted(image.Rect(0, 0, 8, 8), color.Palette{color.Black}), nil)
+	heavy := append(still(t, 8, 8), make([]byte, fetch.MaxPicture)...)
+	for what, data := range map[string][]byte{
+		"nothing":                      nil,
+		"words":                        []byte("<html>not a picture</html>"),
+		"a GIF":                        gifs.Bytes(),
+		"more pixels than a still has": still(t, 2049, 1025),
+		"more bytes than a still has":  heavy,
+		"a PNG cut short":              still(t, 132, 68)[:200],
+	} {
+		if _, err := decode(data); err == nil {
+			t.Errorf("%s: decoded, wanted it refused", what)
+		}
+	}
+}
+
+// What the floor keeps is only ever a nicety: a file it cannot read is an empty one, and a start
+// is noted whatever was there.
+func TestTheFloorsFileIsEmptyWhenItCannotBeRead(t *testing.T) {
+	now := time.Date(2026, 12, 9, 23, 59, 0, 0, time.UTC)
+	for what, put := range map[string]func(dir string) error{
+		"none": func(string) error { return nil },
+		"words": func(dir string) error {
+			return os.WriteFile(filepath.Join(dir, "floor.json"), []byte("not json"), 0o600)
+		},
+		"of the wrong shape": func(dir string) error {
+			return os.WriteFile(filepath.Join(dir, "floor.json"), []byte(`{"lit": 3}`), 0o600)
+		},
+		"far too long": func(dir string) error {
+			return os.WriteFile(filepath.Join(dir, "floor.json"), []byte(`{"day": "2026-12-09", "lit": ["putt"]`+strings.Repeat(" ", 64<<10)+"}"), 0o600)
+		},
+		"a folder in its stead": func(dir string) error { return os.Mkdir(filepath.Join(dir, "floor.json"), 0o755) },
+	} {
+		dir := t.TempDir()
+		if err := put(dir); err != nil {
+			t.Fatal(err)
+		}
+		if s := load(dir); s.Day != "" || s.Lit != nil || s.Shown != nil || s.Pictures != nil {
+			t.Errorf("%s: read as %+v, wanted it empty", what, s)
+		}
+		err := Started(dir, "putt", now)
+		if what == "a folder in its stead" {
+			if err == nil {
+				t.Errorf("%s: wanted an error, which no caller stops for", what)
+			}
+			continue
+		}
+		if err != nil || !load(dir).lit(now)["putt"] {
+			t.Errorf("%s: wanted putt lit after a start, got %v", what, err)
+		}
+	}
+}
+
+// A game started is lit for the rest of the arcade's day, UTC, and only once in the file.
+func TestAStartLightsAGameForTheArcadesDay(t *testing.T) {
+	dir := t.TempDir()
+	late := time.Date(2026, 12, 9, 23, 59, 0, 0, time.UTC)
+	for range 2 {
+		if err := Started(dir, "putt", late); err != nil {
+			t.Fatal(err)
+		}
+	}
+	Started(dir, "rustwake", late)
+	if s := load(dir); strings.Join(s.Lit, " ") != "putt rustwake" || s.Day != "2026-12-09" {
+		t.Errorf("wanted putt and rustwake lit on 2026-12-09, got %+v", s)
+	}
+	// Five to four in the afternoon in Los Angeles is midnight at the arcade.
+	if lit := load(dir).lit(late.Add(2 * time.Minute)); len(lit) != 0 {
+		t.Errorf("wanted nothing lit the next day, got %v", lit)
+	}
+	Started(dir, "breakshot", late.Add(2*time.Minute))
+	if s := load(dir); strings.Join(s.Lit, " ") != "breakshot" || s.Day != "2026-12-10" {
+		t.Errorf("wanted the new day to light breakshot alone, got %+v", s)
+	}
+}
+
+// The file is written whole beside itself and moved over: nothing is left beside it, and a link
+// at its place is replaced, never written through.
+func TestTheFloorsFileIsWrittenWhole(t *testing.T) {
+	dir := t.TempDir()
+	elsewhere := filepath.Join(t.TempDir(), "elsewhere")
+	os.WriteFile(elsewhere, []byte("someone's file"), 0o600)
+	if err := os.Symlink(elsewhere, filepath.Join(dir, "floor.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := Started(dir, "putt", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := os.ReadFile(elsewhere); string(got) != "someone's file" {
+		t.Errorf("the file a link pointed at became %q", got)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 || entries[0].Type()&os.ModeSymlink != 0 {
+		t.Errorf("wanted floor.json alone, a file, got %v", entries)
+	}
+}
+
+// house is tty1 for the floor's tests: rows, pictures and a day of its own, and what it was asked.
+type house struct {
+	mu       sync.Mutex
+	home     []Row
+	list     []Row
+	listErr  error
+	pictures map[string][]byte
+	handle   string
+	mark     string
+	stamps   arcade.Stamps
+	boards   map[string]arcade.Board
+	arcade   error // what every arcade call answers, if set
+	bring    func(ctx context.Context, game string, progress func(done, of int64)) error
+	asked    []string
+}
+
+func (h *house) note(s string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.asked = append(h.asked, s)
+}
+
+// count returns how many of the calls asked begin with prefix.
+func (h *house) count(prefix string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, a := range h.asked {
+		if strings.HasPrefix(a, prefix) {
+			n++
+		}
+	}
+	return n
+}
+
+// times returns how many times call was asked.
+func (h *house) times(call string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	n := 0
+	for _, a := range h.asked {
+		if a == call {
+			n++
+		}
+	}
+	return n
+}
+
+func (h *house) Home() []Row { return h.home }
+func (h *house) Listed(context.Context) ([]Row, error) {
+	h.note("list")
+	return h.list, h.listErr
+}
+func (h *house) Picture(_ context.Context, game string) ([]byte, error) {
+	h.note("picture " + game)
+	if p, ok := h.pictures[game]; ok {
+		return p, nil
+	}
+	return nil, fetch.ErrUnreachable
+}
+func (h *house) Player() (string, bool) { return h.handle, h.handle != "" }
+func (h *house) Mark(context.Context) (string, error) {
+	h.note("mark")
+	return h.mark, h.arcade
+}
+func (h *house) Stamps(context.Context) (arcade.Stamps, error) {
+	h.note("stamps")
+	return h.stamps, h.arcade
+}
+func (h *house) Scores(_ context.Context, game string) (arcade.Board, error) {
+	h.note("scores " + game)
+	return h.boards[game], h.arcade
+}
+func (h *house) Bring(ctx context.Context, game string, progress func(done, of int64)) error {
+	h.note("bring " + game)
+	return h.bring(ctx, game, progress)
+}
+
+// trip is a floor under test: its keyboard, and a frame of a size it is drawn into.
+type trip struct {
+	t  *testing.T
+	f  *Floor
+	kb *engine.Keyboard
+	fb *engine.FrameBuffer
+}
+
+var day9 = time.Date(2026, 12, 9, 18, 0, 0, 0, time.UTC)
+
+func open(t *testing.T, h *house, dir string, w, ht int, c Colours) *trip {
+	t.Helper()
+	f := New(h, Config{Dir: dir, Now: func() time.Time { return day9 }, Colours: c})
+	t.Cleanup(f.Close)
+	fb, err := engine.NewFrameBuffer(w, ht)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Resize(w, ht)
+	return &trip{t: t, f: f, kb: engine.NewKeyboard(), fb: fb}
+}
+
+// frame runs one frame of the floor, with the keys pressed since the last.
+func (tr *trip) frame() error {
+	err := tr.f.Update(1.0/60, tr.kb.Input())
+	tr.kb.EndFrame()
+	tr.fb.Clear()
+	tr.f.Draw(tr.fb)
+	return err
+}
+
+// press presses a key for a frame, and lets it go.
+func (tr *trip) press(k engine.Key) error {
+	tr.kb.Press(k)
+	err := tr.frame()
+	tr.kb.Release(k)
+	return err
+}
+
+// until runs frames until the screen shows what ok looks for, and then half a second more, so
+// that what moves has come to rest.
+func (tr *trip) until(what string, ok func(screen string) bool) string {
+	tr.t.Helper()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if err := tr.frame(); err != nil {
+			tr.t.Fatalf("waiting for %s: %v", what, err)
+		}
+		if ok(tr.fb.String()) {
+			for range 30 {
+				tr.frame()
+			}
+			return tr.fb.String()
+		}
+	}
+	tr.t.Fatalf("waited 5 s for %s, and the floor showed\n%s", what, tr.fb.String())
+	return ""
+}
+
+// listed runs frames until the list has come in, n games long.
+func (tr *trip) listed(n int) string {
+	tr.t.Helper()
+	return tr.until("the list", func(string) bool { return len(tr.f.tiles) == n && !tr.f.noList })
+}
+
+func shows(s string) func(string) bool {
+	return func(screen string) bool { return strings.Contains(screen, s) }
+}
+
+func three() []Row {
+	return []Row{
+		{Name: "breakshot", Players: "2p net", Blurb: "Eight-ball pool, alone or online.", Version: "v0.15.2", Listed: true, Ready: true},
+		{Name: "putt", Players: "1p", Blurb: "Nine holes of minigolf.", Version: "v0.7.0", Listed: true},
+		{Name: "rustwake", Players: "2p net", Blurb: "Clear the rogue machines out of a dark plant.", Version: "v0.3.1", Listed: true, Ready: true},
+	}
+}
+
+// Bringing a game home says what it is doing, in the order it does it: the signature of its
+// release first, then the download as it comes. Esc stops it and starts nothing.
+func TestAGameComingHomeSaysSoAndEscStopsIt(t *testing.T) {
+	asked, carry := make(chan func(done, of int64)), make(chan error)
+	h := &house{list: three(), bring: func(ctx context.Context, _ string, progress func(done, of int64)) error {
+		asked <- progress
+		select {
+		case err := <-carry:
+			return err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	tr := open(t, h, t.TempDir(), 80, 24, True)
+	tr.until("the list", shows("putt(6)"))
+	tr.press(engine.KeyDown)
+	tr.press(engine.KeyEnter)
+	progress := <-asked
+	tr.until("the check", shows("Checking the studio's signature..."))
+	if !strings.Contains(tr.fb.String(), "Esc stop") {
+		t.Errorf("wanted Esc in the foot while a game comes home, got\n%s", tr.fb.String())
+	}
+	progress(0, 200)
+	progress(100, 200)
+	tr.until("the download", shows("Bringing putt home...  50%"))
+	// Keys that would move or start another are held while it comes.
+	tr.press(engine.KeyUp)
+	tr.press(engine.KeyEnter)
+	if h.count("bring") != 1 {
+		t.Errorf("wanted one game coming home, got %v", h.asked)
+	}
+	tr.press(engine.KeyEscape)
+	screen := tr.until("it stopped", func(s string) bool { return !strings.Contains(s, "Bringing") })
+	if tr.f.Play() != "" || strings.Contains(screen, "Esc stop") {
+		t.Errorf("wanted nothing started and no Esc after a stop, got %q and\n%s", tr.f.Play(), screen)
+	}
+
+	// Again, and this time it comes home and starts.
+	tr.press(engine.KeyEnter)
+	<-asked
+	carry <- nil
+	for range 10 {
+		if err := tr.frame(); errors.Is(err, engine.ErrQuit) {
+			break
+		}
+	}
+	if tr.f.Play() != "putt" {
+		t.Errorf("wanted putt started once home, got %q", tr.f.Play())
+	}
+}
+
+// What went wrong bringing a game home is said in the window, until a key.
+func TestAGameThatCannotComeHomeSaysWhy(t *testing.T) {
+	why := "The newest release of putt does not check out, so nothing of it was touched: the signature is not the studio's."
+	h := &house{list: three(), bring: func(context.Context, string, func(int64, int64)) error { return errors.New(why) }}
+	tr := open(t, h, t.TempDir(), 80, 24, True)
+	tr.until("the list", shows("putt(6)"))
+	tr.press(engine.KeyDown)
+	tr.press(engine.KeyEnter)
+	screen := tr.until("the reason", shows("does not check out"))
+	if flat := strings.Join(strings.Fields(screen), " "); !strings.Contains(flat, why) {
+		t.Errorf("wanted the whole reason, got\n%s", screen)
+	}
+	tr.press('j')
+	if strings.Contains(tr.fb.String(), "check out") || tr.f.Play() != "" {
+		t.Errorf("wanted the reason gone at a key and nothing started, got\n%s", tr.fb.String())
+	}
+}
+
+// Arrows and h j k l walk the wall in reading order; + and - zoom from 1 to 3 columns.
+func TestTheWallIsWalkedAndZoomed(t *testing.T) {
+	var rows []Row
+	for _, n := range []string{"breakshot", "putt", "rustwake", "putt2", "putt3"} {
+		rows = append(rows, Row{Name: n, Listed: true, Ready: true})
+	}
+	tr := open(t, &house{list: rows}, t.TempDir(), 120, 40, True)
+	tr.listed(5)
+	at := func() string { return tr.f.tiles[tr.f.sel].Name }
+	for _, step := range []struct {
+		key  engine.Key
+		want string
+	}{{'j', "putt"}, {engine.KeyDown, "rustwake"}, {'l', "putt2"}, {engine.KeyLeft, "rustwake"}, {'k', "putt"}, {'h', "breakshot"}, {engine.KeyUp, "breakshot"}} {
+		tr.press(step.key)
+		if at() != step.want {
+			t.Errorf("after %v, wanted %s faced, got %s", step.key, step.want, at())
+		}
+	}
+	for _, step := range []struct {
+		key  engine.Key
+		cols int
+	}{{'-', 2}, {'-', 3}, {'-', 3}, {'+', 2}, {'=', 1}, {'+', 1}} {
+		tr.press(step.key)
+		if c := tr.f.wall().cols; c != step.cols {
+			t.Errorf("after %c, wanted %d columns, got %d", step.key, step.cols, c)
+		}
+	}
+	// Three columns: down from the middle of the first row, then down past the last full one
+	// to the end of the short row.
+	tr.press('-')
+	tr.press('-')
+	tr.press('l')
+	tr.press('j')
+	if at() != "putt3" {
+		t.Errorf("wanted putt3 under putt in three columns, got %s", at())
+	}
+	tr.press('h')
+	tr.press('h')
+	tr.press('k')
+	tr.press('l')
+	tr.press('l')
+	tr.press('j')
+	if at() != "putt3" {
+		t.Errorf("wanted the last tile of the short row from above its gap, got %s", at())
+	}
+}
+
+// A guest's wall carries no scores, and asks the arcade nothing; a player's carries today's best,
+// their own and their stamps, and asks about the games it draws, each once.
+func TestScoresAreAPlayersAndAskedOfTheGamesDrawn(t *testing.T) {
+	guest := &house{list: three()}
+	tr := open(t, guest, t.TempDir(), 80, 24, True)
+	screen := tr.until("the list", shows("putt(6)"))
+	if guest.count("mark")+guest.count("stamps")+guest.count("scores") != 0 || strings.Contains(screen, "best") {
+		t.Errorf("a guest's floor asked %v and showed\n%s", guest.asked, screen)
+	}
+	if !strings.Contains(strings.Split(screen, "\n")[1], "wed 9 dec") {
+		t.Errorf("wanted the arcade's day in a guest's header, got\n%s", screen)
+	}
+
+	var rows []Row
+	for i := range 9 {
+		rows = append(rows, Row{Name: []string{"breakshot", "putt", "rustwake"}[i%3] + strings.Repeat("x", i/3), Listed: true, Ready: true})
+	}
+	player := &house{list: rows, handle: "kyro", mark: "★", boards: map[string]arcade.Board{
+		"breakshot": {Day: "2026-12-09", Board: []arcade.Placing{{Rank: 1, Handle: "ana", Score: 12}}, You: &arcade.Placing{Rank: 3, Handle: "kyro", Score: 30}},
+		"putt":      {Day: "2026-12-09", Board: []arcade.Placing{{Rank: 1, Handle: "ana", Score: 31}}},
+	}}
+	tr = open(t, player, t.TempDir(), 80, 24, True)
+	screen = tr.until("the scores", shows("best 12"))
+	for _, want := range []string{"kyro ★", "wed 9 dec", "yours 30"} {
+		if !strings.Contains(screen, want) {
+			t.Errorf("wanted %q, got\n%s", want, screen)
+		}
+	}
+	// At 80 by 24 one column shows the game faced and the next: the rest are not asked about.
+	if n := player.count("scores"); n == 0 || n >= len(rows) {
+		t.Errorf("wanted the boards of the games drawn alone, got %v", player.asked)
+	}
+	for range 3 {
+		tr.press('j')
+	}
+	tr.until("the walk", shows("putt(6)"))
+	for _, name := range []string{"breakshot", "putt", "rustwake"} {
+		if n := player.times("scores " + name); n > 1 {
+			t.Errorf("%s's board asked %d times", name, n)
+		}
+	}
+	before := player.times("scores breakshot")
+	tr.f.Back("breakshot", nil)
+	tr.until("the board again", func(string) bool { return player.times("scores breakshot") > before && player.count("stamps") == 2 })
+	if player.count("stamps") != 2 || player.count("mark") != 1 {
+		t.Errorf("wanted the stamps asked again after a game and the mark once, got %v", player.asked)
+	}
+}
+
+// At midnight UTC, with the floor open, what was lit goes out and today's boards are asked again.
+func TestTheArcadesDayTurnsOverOnAnOpenFloor(t *testing.T) {
+	dir := t.TempDir()
+	Started(dir, "breakshot", day9)
+	now := day9
+	h := &house{list: three(), handle: "kyro", boards: map[string]arcade.Board{
+		"breakshot": {Day: "2026-12-09", Board: []arcade.Placing{{Rank: 1, Handle: "ana", Score: 12}}},
+	}}
+	f := New(h, Config{Dir: dir, Now: func() time.Time { return now }, Colours: True})
+	t.Cleanup(f.Close)
+	fb, _ := engine.NewFrameBuffer(80, 24)
+	f.Resize(80, 24)
+	tr := &trip{t: t, f: f, kb: engine.NewKeyboard(), fb: fb}
+	tr.until("the board", shows("best 12"))
+	if !f.lit["breakshot"] {
+		t.Fatal("wanted breakshot lit on the day it was started")
+	}
+	asked := h.times("scores breakshot")
+	now = day9.Add(6 * time.Hour)
+	tr.until("the new day's board", func(string) bool { return h.times("scores breakshot") > asked })
+	if f.lit["breakshot"] {
+		t.Error("breakshot still lit on the next day")
+	}
+}
+
+// The arcade saying the session ended makes the floor a guest's.
+func TestAnEndedSessionShowsAGuestsFloor(t *testing.T) {
+	h := &house{list: three(), handle: "kyro", arcade: &arcade.Error{Kind: "session", Words: "not signed in"}}
+	tr := open(t, h, t.TempDir(), 120, 40, True)
+	screen := tr.until("the asking", func(string) bool { return h.count("mark") > 0 && h.count("stamps") > 0 })
+	if strings.Contains(screen, "kyro") || strings.Contains(screen, "did not answer") {
+		t.Errorf("wanted a guest's floor and no complaint, got\n%s", screen)
+	}
+}
+
+// A player who signed out while a game played comes back to a guest's floor.
+func TestSigningOutInAGameLeavesAGuestsFloor(t *testing.T) {
+	h := &house{list: three(), handle: "kyro", mark: "★", boards: map[string]arcade.Board{
+		"breakshot": {Day: "2026-12-09", Board: []arcade.Placing{{Rank: 1, Handle: "ana", Score: 12}}},
+	}}
+	tr := open(t, h, t.TempDir(), 80, 24, True)
+	tr.until("the player's floor", func(s string) bool { return strings.Contains(s, "best 12") && strings.Contains(s, "kyro ★") })
+	h.handle = ""
+	tr.f.Back("breakshot", nil)
+	tr.frame()
+	if screen := tr.fb.String(); strings.Contains(screen, "kyro") || strings.Contains(screen, "★") || strings.Contains(screen, "best") {
+		t.Errorf("wanted a guest's floor after signing out, got\n%s", screen)
+	}
+	// Signed in again in a later game, as anyone, the boards are asked again for them.
+	asked := h.times("scores breakshot")
+	h.handle = "ana"
+	tr.f.Back("breakshot", nil)
+	tr.until("the boards again", func(string) bool { return h.times("scores breakshot") > asked })
+}
+
+// Without the network the games home still show and play, and the floor says the arcade did
+// not answer.
+func TestWithNoNetworkTheGamesHomeStillPlay(t *testing.T) {
+	h := &house{home: []Row{{Name: "rustwake", Ready: true}}, listErr: fetch.ErrUnreachable, handle: "kyro", arcade: arcade.ErrUnreachable}
+	tr := open(t, h, t.TempDir(), 80, 24, True)
+	screen := tr.until("the line", shows("The arcade did not answer. The games here still play."))
+	if !strings.Contains(screen, "rustwake(6)") {
+		t.Errorf("wanted rustwake on the floor, got\n%s", screen)
+	}
+	if err := tr.press(engine.KeyEnter); !errors.Is(err, engine.ErrQuit) || tr.f.Play() != "rustwake" {
+		t.Errorf("Enter = %v, %q, want rustwake started", err, tr.f.Play())
+	}
+}
+
+// A game the list names that this tty1 has never shown is named once; the first time the floor
+// opens, every game is new, and none is singled out.
+func TestNewOnTheFloorNamesAGameOnce(t *testing.T) {
+	dir := t.TempDir()
+	h := &house{list: three()[:1]}
+	tr := open(t, h, dir, 80, 24, True)
+	if screen := tr.until("the list", shows("breakshot(6)")); strings.Contains(screen, "New on the floor") {
+		t.Errorf("a first floor singled a game out:\n%s", screen)
+	}
+	h.list = three()
+	tr = open(t, h, dir, 80, 24, True)
+	tr.until("putt named", shows("New on the floor: putt."))
+	tr.press('j')
+	if strings.Contains(tr.fb.String(), "New on the floor") {
+		t.Errorf("wanted the line gone at a key, got\n%s", tr.fb.String())
+	}
+	tr = open(t, h, dir, 80, 24, True)
+	if screen := tr.listed(3); strings.Contains(screen, "New on the floor") {
+		t.Errorf("putt named twice:\n%s", screen)
+	}
+}
+
+// A listed game's picture is fetched once and kept, and fetched again only for a new release; a
+// game the list does not give is never asked about, and one that is no still is not kept.
+func TestPicturesAreFetchedForListedGamesAndKept(t *testing.T) {
+	dir := t.TempDir()
+	h := &house{
+		home:     []Row{{Name: "rustwake", Ready: true}, {Name: "gone", Ready: true}},
+		pictures: map[string][]byte{"breakshot": still(t, 132, 68), "putt": []byte("<html>"), "rustwake": still(t, 132, 68)},
+	}
+	h.list = append(three(), Row{Name: "gone", Ready: true})
+	tr := open(t, h, dir, 80, 24, True)
+	tr.until("the pictures", func(string) bool { return tr.f.tiles[0].pic != nil && h.count("picture rustwake") == 1 })
+	if h.count("picture gone") != 0 {
+		t.Errorf("asked for the picture of a game the list does not give: %v", h.asked)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pictures", "putt.png")); err == nil {
+		t.Error("kept what is no still")
+	}
+
+	tr.f.Close()
+	h.mu.Lock()
+	h.asked = nil
+	h.mu.Unlock()
+	tr = open(t, h, dir, 80, 24, True)
+	tr.listed(4)
+	if h.count("picture breakshot")+h.count("picture rustwake") != 0 {
+		t.Errorf("asked again for pictures kept: %v", h.asked)
+	}
+	if tr.f.tiles[0].pic == nil {
+		t.Error("the kept picture was not shown")
+	}
+
+	tr.f.Close()
+	h.list[0].Version = "v0.16.0"
+	tr = open(t, h, dir, 80, 24, True)
+	tr.until("the new release's picture", func(string) bool { return h.count("picture breakshot") == 1 })
+}
+
+// Under 60 by 16 the floor asks for a larger window and nothing else; at 60 by 16 the keys and
+// what a game coming home says still fit.
+func TestASmallWindowAsksToBeLarger(t *testing.T) {
+	tr := open(t, &house{list: three()}, t.TempDir(), 59, 16, True)
+	screen := tr.until("the line", shows("Make the window larger:"))
+	if flat := strings.Join(strings.Fields(screen), " "); flat != tooSmallLine {
+		t.Errorf("wanted the line alone, got\n%s", screen)
+	}
+	if err := tr.press(engine.KeyEnter); err != nil || tr.f.Play() != "" {
+		t.Errorf("Enter in a small window started %q", tr.f.Play())
+	}
+
+	tr = open(t, &house{list: three()}, t.TempDir(), 60, 16, True)
+	tr.until("the list", shows("putt(6)"))
+	tr.press('?')
+	screen = tr.fb.String()
+	for _, k := range keys {
+		if !strings.Contains(screen, k[0]) || !strings.Contains(screen, k[1]) {
+			t.Errorf("wanted %q in the keys at 60 by 16, got\n%s", k, screen)
+		}
+	}
+	tr.press('x')
+	if strings.Contains(tr.fb.String(), "choose a game") {
+		t.Errorf("wanted the keys gone at a key, got\n%s", tr.fb.String())
+	}
+}
+
+// Under NO_COLOR the floor draws in the terminal's own colours, with bold, faint and reverse; in
+// 256 colours each voice is the palette colour picked for it.
+func TestTheVoicesFollowTheColourMode(t *testing.T) {
+	tr := open(t, &house{list: three()}, t.TempDir(), 80, 24, None)
+	tr.until("the list", shows("putt(6)"))
+	chip := false
+	for y := range tr.fb.Height() {
+		for x := range tr.fb.Width() {
+			c := tr.fb.At(x, y)
+			if !c.Foreground.IsDefault() || !c.Background.IsDefault() {
+				t.Fatalf("a colour at %d,%d under NO_COLOR: %+v", x, y, c)
+			}
+			chip = chip || c.Character == 'E' && c.Attrs&engine.Reverse != 0
+		}
+	}
+	if !chip {
+		t.Error("wanted the Enter key reversed under NO_COLOR")
+	}
+	tr = open(t, &house{list: three()}, t.TempDir(), 80, 24, Palette256)
+	tr.until("the list", shows("putt(6)"))
+	if c := tr.fb.At(1, 1); c.Foreground != pal256[plain] {
+		t.Errorf("wanted the sign in the palette's green, got %+v", c)
+	}
+	if ColoursOf("1", "truecolor") != None || ColoursOf("", "24bit") != True || ColoursOf("", "") != Palette256 {
+		t.Error("the colour mode is not the environment's")
+	}
+}

@@ -1,7 +1,7 @@
-// Package fetch is what tty1 asks of the network, and it is two things: the site's list of games,
+// Package fetch is what tty1 asks of the network: the site's list of games and their pictures,
 // and a program's releases, which GitHub holds. Nothing it brings back is trusted for having been
-// fetched: the list only says what to offer, and a release is checked against the studio's
-// signature by whoever asked for it.
+// fetched: the list only says what to offer, a picture is one only once it decodes as one, and a
+// release is checked against the studio's signature by whoever asked for it.
 package fetch
 
 import (
@@ -170,6 +170,18 @@ func (c Client) Games(ctx context.Context) ([]Game, []Row, error) {
 		seen[g.Name] = true
 	}
 	return doc.Games, doc.Rows, nil
+}
+
+// MaxPicture is what a game's still may weigh: the site's are 7 to 31 KB.
+const MaxPicture = 64 << 10
+
+// Picture returns the still the site pins for a game, at /media/NAME/NAME.png, no more than
+// MaxPicture bytes and unchecked: it is a picture only once it decodes as one.
+func (c Client) Picture(ctx context.Context, name string) ([]byte, error) {
+	if !Name(name) {
+		return nil, fmt.Errorf("%w: a game named %q", ErrAnswer, name)
+	}
+	return c.small(ctx, strings.TrimSuffix(c.Site, "/")+"/media/"+name+"/"+name+".png", MaxPicture)
 }
 
 // Name reports whether name can be a program's: lowercase letters and digits, a letter first.
