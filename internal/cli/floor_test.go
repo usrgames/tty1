@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -533,7 +534,9 @@ func TestTheStudiosOwnProgramsAreNoGamesOnTheFloor(t *testing.T) {
 func pageDay(f *fakeArcade) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.marks["player@example.com"] = "★"
+	f.marks["player@example.com"] = "♠" // the spade, which the counter shows in use
+	f.owned["player@example.com"] = map[string]bool{"mark spade": true}
+	f.using["player@example.com"] = map[string]string{"mark": "spade"}
 	f.plans["player@example.com"] = "Sinks the eight from anywhere"
 	f.balance["player@example.com"] = 120
 	f.played = []map[string]any{{"game": "breakshot", "matches": 14, "won": 9}}
@@ -664,23 +667,186 @@ func TestTheFloorSignsInAsLoginDoes(t *testing.T) {
 func TestTheFloorIsToldWhatTty1Prints(t *testing.T) {
 	w, f := signedInAs(t, "ada")
 	s := &asked{a: w.app}
-	if _, ok := s.Player(); !ok {
+	seat := s.Player()
+	if !seat.SignedIn {
 		t.Fatal("wanted ada signed in")
 	}
 	ctx := context.Background()
-	err := s.SetPlan(ctx, "see www.example.com")
+	err := s.SetPlan(ctx, seat.N, "see www.example.com")
 	if want := "A plan is one line of 80 characters at most, plain text, with no links or addresses."; arcade.Kind(err) != "plan" || err.Error() != want {
 		t.Errorf("a refusal = %v (%s), want %q", err, arcade.Kind(err), want)
 	}
 	f.set(func() { f.broken = true })
-	if err := s.SetPlan(ctx, "breaks"); !errors.Is(err, arcade.ErrNotAnswering) && !errors.Is(err, arcade.ErrUnreachable) {
+	if err := s.SetPlan(ctx, seat.N, "breaks"); !errors.Is(err, arcade.ErrNotAnswering) && !errors.Is(err, arcade.ErrUnreachable) {
 		t.Errorf("no answer = %v, want it kept as no answer", err)
 	}
 	f.set(func() { f.broken = false; clear(f.tokens) })
-	if err := s.SetPlan(ctx, "ended"); arcade.Kind(err) != "session" {
+	if err := s.SetPlan(ctx, seat.N, "ended"); arcade.Kind(err) != "session" {
 		t.Errorf("an ended session = %v", err)
 	}
 	if _, ok := w.session(); ok {
 		t.Error("wanted the ended session forgotten here")
 	}
 }
+
+// A yes on the floor that waits for a place goes under the session it was given under, or not at
+// all: when a game ends with another player's session kept, nothing is redeemed for either.
+func TestAYesWaitingGoesOnlyUnderItsOwnSession(t *testing.T) {
+	w, f := signedInAs(t, "ada")
+	onTheFloor(t, w)
+	f.set(func() { f.balance["player@example.com"] = 120 })
+	clock := noon
+	w.app.Now = func() time.Time { return noon }
+	c := w.app.floorConfig(floor.True)
+	c.Elsewhere, c.Now = "", func() time.Time { return clock }
+	wk := w.floorWith(120, 40, c)
+	wk.listed(w, 3)
+	wk.press('5')
+	wk.until("the counter", func(s string) bool { return strings.Contains(s, "You have 120 tickets.") })
+
+	// The arcade holds every question from now, and a new day asks four.
+	release := make(chan struct{})
+	var held atomic.Int32
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	})
+	f.set(func() {
+		f.around = func(rw http.ResponseWriter, r *http.Request, arcade http.HandlerFunc) {
+			if r.Method == http.MethodGet {
+				held.Add(1)
+				<-release
+			}
+			arcade(rw, r)
+		}
+	})
+	clock = noon.Add(24 * time.Hour)
+	wk.press('1')
+	wk.until("four questions held", func(string) bool { return held.Load() == 4 })
+	wk.press('5')
+	wk.press('l') // the dot
+	wk.press(engine.KeyEnter)
+	wk.kb.Type("yes\n")
+	wk.frame()
+	wk.press('1')
+	wk.press('l')
+	wk.press('l') // rustwake, which is home
+	wk.press(engine.KeyEnter)
+	if wk.f.Play() != "rustwake" {
+		t.Fatalf("wanted rustwake started while the yes waits, got %q", wk.f.Play())
+	}
+
+	// bob signs in elsewhere while the game plays.
+	var bob string
+	f.set(func() {
+		bob = f.secret()
+		f.tokens[bob], f.accounts["bob@example.com"], f.balance["bob@example.com"] = "bob@example.com", "bob", 500
+		f.around = nil
+	})
+	if err := arcade.Save(w.app.Shelf.Session(), arcade.Session{Relay: f.srv.URL, Handle: "bob", Token: bob}); err != nil {
+		t.Fatal(err)
+	}
+	wk.f.Back("rustwake", nil)
+	close(release)
+	wk.until("bob's floor", func(s string) bool { return strings.Contains(strings.Split(s, "\n")[1], "bob") })
+	for end := time.Now().Add(time.Second); time.Now().Before(end); time.Sleep(time.Millisecond) {
+		wk.frame()
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if slices.Contains(f.calls, "POST /v2/prizes/mark/dot") || f.balance["bob@example.com"] != 500 || f.owned["bob@example.com"]["mark dot"] {
+		t.Errorf("wanted nothing redeemed, got bob at %d tickets, the calls %v", f.balance["bob@example.com"], f.calls)
+	}
+}
+
+// A session kept here that tty1 does not use, one made at another relay or one others can read,
+// is said on the floor in the words every command says it in; S refuses to sign in over it, as
+// tty1 login does, and the floor's sign-in never writes over it, even when it is kept while a code
+// is on its way.
+func TestTheFloorNeverSignsInOverASessionKept(t *testing.T) {
+	for c, part := range map[string]string{"another relay": "A session is used only where it was made", "others can read it": "can be read by others on this machine"} {
+		w, f := signedInAs(t, "ada")
+		onTheFloor(t, w)
+		path := w.app.Shelf.Session()
+		elsewhere := newFakeArcade(t)
+		if c == "another relay" {
+			w.app.Relay = elsewhere.srv.URL
+		} else if err := os.Chmod(path, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		before, _ := os.ReadFile(path)
+		f.set(func() { f.calls = nil }) // the sign-in that kept ada's session
+		_, _, refused := w.app.signedIn()
+		if refused == nil {
+			t.Fatalf("%s: wanted the session refused", c)
+		}
+		saysWhy := func(s string) bool { return strings.Contains(strings.Join(strings.Fields(s), " "), part) }
+
+		wk := w.floor(120, 40)
+		wk.listed(w, 3)
+		wk.until("the refusal", saysWhy)
+		wk.press('4')
+		wk.press('S')
+		if screen := wk.until("the refusal again", saysWhy); strings.Contains(screen, words.Email) {
+			t.Errorf("%s: wanted no sign-in offered, got\n%s", c, screen)
+		}
+		s := &asked{a: w.app}
+		ctx := context.Background()
+		for call, err := range map[string]error{
+			"login":  s.Login(ctx, "player@example.com"),
+			"code":   func() error { _, err := s.Code(ctx, "player@example.com", "123456"); return err }(),
+			"create": s.Create(ctx, "bob"),
+		} {
+			if err == nil || err.Error() != printed(refused) {
+				t.Errorf("%s: %s = %v, want %q", c, call, err, printed(refused))
+			}
+		}
+		if after, _ := os.ReadFile(path); !bytes.Equal(after, before) {
+			t.Errorf("%s: the session file changed: %s", c, after)
+		}
+		for _, a := range []*fakeArcade{f, elsewhere} {
+			a.mu.Lock()
+			if slices.Contains(a.calls, "POST /v2/login") || slices.Contains(a.calls, "POST /v2/login/code") {
+				t.Errorf("%s: wanted no sign-in asked of the arcade, got %v", c, a.calls)
+			}
+			a.mu.Unlock()
+		}
+	}
+
+	// A session kept while the code is on its way stays, and the one the code made is ended.
+	w, f := signingIn(t)
+	s := &asked{a: w.app}
+	ctx := context.Background()
+	if err := s.Login(ctx, "player@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	f.set(func() { f.accounts["player@example.com"] = "ada" })
+	kept := arcade.Session{Relay: f.srv.URL, Handle: "bob", Token: strings.Repeat("b", 43)}
+	f.set(func() {
+		f.around = func(rw http.ResponseWriter, r *http.Request, arcade http.HandlerFunc) {
+			if r.URL.Path == "/v2/login/code" {
+				if err := arcadeSave(w, kept); err != nil {
+					t.Error(err)
+				}
+			}
+			arcade(rw, r)
+		}
+	})
+	if _, err := s.Code(ctx, "player@example.com", "123456"); err == nil || err.Error() != words.Already("bob") {
+		t.Errorf("a code with a session kept meanwhile = %v, want %q", err, words.Already("bob"))
+	}
+	if got, _ := w.session(); got != kept {
+		t.Errorf("the session kept = %+v, want bob's", got)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.tokens) != 0 {
+		t.Errorf("wanted the session the code made ended, got %v", f.tokens)
+	}
+}
+
+// arcadeSave keeps a session as tty1 login keeps it.
+func arcadeSave(w *world, s arcade.Session) error { return arcade.Save(w.app.Shelf.Session(), s) }

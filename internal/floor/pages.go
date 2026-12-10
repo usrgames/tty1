@@ -54,14 +54,15 @@ const (
 
 // The foot's keys.
 var (
-	kTab  = [2]string{"Tab", "pages"}
-	kHelp = [2]string{"?", "keys"}
-	kQuit = [2]string{"Q", "quit"}
-	kPlay = [2]string{"Enter", "play"}
-	kWalk = [2]string{"↑↓", "walk"}
-	kAll  = [2]string{"←↑↓→", "walk"}
-	kZoom = [2]string{"+-", "zoom"}
-	kBack = [][2]string{{"Enter", "send"}, {"Esc", "back"}}
+	kTab    = [2]string{"Tab", "pages"}
+	kHelp   = [2]string{"?", "keys"}
+	kQuit   = [2]string{"Q", "quit"}
+	kPlay   = [2]string{"Enter", "play"}
+	kWalk   = [2]string{"↑↓", "walk"}
+	kSignIn = [2]string{"Enter", "sign in"}
+	kAll    = [2]string{"←↑↓→", "walk"}
+	kZoom   = [2]string{"+-", "zoom"}
+	kBack   = [][2]string{{"Enter", "send"}, {"Esc", "back"}}
 )
 
 // answer is what the arcade last said to one of the pages' questions, and when.
@@ -309,6 +310,7 @@ func (f *Floor) setPage(p int, repeat bool) {
 		f.pageDelay = restFor
 	}
 	f.scrollSet, f.strip = false, ""
+	f.field, f.fieldFor = nil, "" // a field lives on its page alone: a yes left so spends nothing
 }
 
 // wallShown is whether page p draws the Wall's pictures.
@@ -857,8 +859,9 @@ func (f *Floor) keyCard(k engine.Key, press bool) {
 			return
 		}
 		f.busy = true
+		seat := f.seat
 		f.askArcade(func(ctx context.Context) func() {
-			err := f.tty1.SetCardOff(ctx, off)
+			err := f.tty1.SetCardOff(ctx, seat, off)
 			return func() {
 				f.busy = false
 				if err == nil {
@@ -1089,6 +1092,7 @@ func (f *Floor) keyPrizes(k engine.Key, press bool) {
 	if len(slots) == 0 {
 		return
 	}
+	f.prizeSel = min(f.prizeSel, len(slots)-1) // an answer this frame may have shortened the shelves
 	cur := slots[f.prizeSel]
 	to := f.prizeSel
 	switch k {
@@ -1118,7 +1122,7 @@ func (f *Floor) keyPrizes(k engine.Key, press bool) {
 		switch _, yours, inUse := f.state(cur.p); {
 		case inUse:
 		case yours:
-			f.use(cur.p.kind, cur.p.name, "")
+			f.use(f.seat, cur.p.kind, cur.p.name, "")
 		case cur.p.price <= f.counter.v.Tickets:
 			f.yes = cur.p
 			f.focus("yes", "")
@@ -1132,10 +1136,10 @@ func (f *Floor) keyPrizes(k engine.Key, press bool) {
 
 // use has the player use a prize, saying so in tty1 use's words, or after a redeem what it came
 // to and what is left.
-func (f *Floor) use(kind, name, redeemed string) {
+func (f *Floor) use(seat int, kind, name, redeemed string) {
 	f.busy = true
 	f.askArcade(func(ctx context.Context) func() {
-		err := f.tty1.Use(ctx, kind, name)
+		err := f.tty1.Use(ctx, seat, kind, name)
 		return func() {
 			f.busy = false
 			f.counter.stale, f.profile.stale = true, true
@@ -1145,9 +1149,15 @@ func (f *Floor) use(kind, name, redeemed string) {
 				f.tell(redeemed)
 			case err == nil:
 				f.tell(words.Using(kind, name))
-			case !f.changeAnswered(err):
 			case redeemed != "":
-				f.tell(redeemed) // it is theirs: what came of putting it in use shows on the shelf
+				// It is theirs whatever putting it in use came to, which shows on the shelf; a
+				// session that ended makes a guest's floor, whose note says both.
+				if !f.changeAnswered(err) {
+					f.said = redeemed + " " + f.said
+					return
+				}
+				f.tell(redeemed)
+			case !f.changeAnswered(err):
 			case arcade.Kind(err) == "not-yours":
 				f.tell(words.NotYours(kind, name))
 			case arcade.Kind(err) == "no-prize":
@@ -1162,8 +1172,9 @@ func (f *Floor) use(kind, name, redeemed string) {
 // redeem spends on the typed yes, at the price the player saw: the prize is theirs and in use.
 func (f *Floor) redeem(p prize) {
 	f.busy = true
+	seat := f.seat
 	f.askArcade(func(ctx context.Context) func() {
-		left, err := f.tty1.Redeem(ctx, p.kind, p.name, p.price)
+		left, err := f.tty1.Redeem(ctx, seat, p.kind, p.name, p.price)
 		return func() {
 			f.busy = false
 			f.counter.stale = true
@@ -1171,7 +1182,7 @@ func (f *Floor) redeem(p prize) {
 			case err == nil:
 				f.prizeAt = f.t
 				f.counter.v.Tickets = left
-				f.use(p.kind, p.name, words.Redeemed(p.kind, p.name, left))
+				f.use(seat, p.kind, p.name, words.Redeemed(p.kind, p.name, left))
 			case !f.changeAnswered(err):
 			case arcade.Kind(err) == "yours":
 				f.tell(words.Owned(p.kind, p.name))
@@ -1201,8 +1212,9 @@ func (f *Floor) youRows() []string {
 
 var rowLabels = map[string]string{"plan": "Plan", "signout": "Sign out"}
 
-// profileLines are the player's card as tty1 profile prints it, a pair to a row: left and right.
-func (f *Floor) profileLines() [][2]string {
+// profileLines are the player's card as tty1 profile prints it, a pair to a row: left and right,
+// the plan broken into lines of w columns.
+func (f *Floor) profileLines(w int) [][2]string {
 	p := f.profile.v
 	right := ""
 	if p.Tickets != nil {
@@ -1216,7 +1228,9 @@ func (f *Floor) profileLines() [][2]string {
 		lines = append(lines, [2]string{words.Plays(g.Game, g.Matches, g.Won), ""})
 	}
 	if p.Plan != "" {
-		lines = append(lines, [2]string{words.Plan(p.Plan), ""})
+		for _, s := range wrap(words.Plan(p.Plan), w) {
+			lines = append(lines, [2]string{s, ""})
+		}
 	}
 	return lines
 }
@@ -1230,6 +1244,11 @@ func (f *Floor) drawYou(fb *engine.FrameBuffer) {
 	f.youSel = min(f.youSel, max(0, len(rows)-1))
 	var lines [][2]string
 	switch {
+	case !f.signedIn && f.refused != "":
+		lines = [][2]string{{signInHead, ""}, {"", ""}}
+		for _, s := range wrap(f.refused, m-4) {
+			lines = append(lines, [2]string{s, ""})
+		}
 	case !f.signedIn:
 		lines = f.signInLines(m - 4)
 	case f.offline(f.profile.failed, f.profile.ok):
@@ -1237,7 +1256,7 @@ func (f *Floor) drawYou(fb *engine.FrameBuffer) {
 	case !f.profile.ok:
 		lines = [][2]string{{"", ""}} // on its way, and warms in when it comes
 	default:
-		lines = f.profileLines()
+		lines = f.profileLines(m - 4)
 	}
 	cardH := len(lines) + 2
 	sh := f.sheet(cardH + 1 + 2*len(rows))
@@ -1277,7 +1296,12 @@ func (f *Floor) drawYou(fb *engine.FrameBuffer) {
 			if f.fieldFor == "plan" {
 				f.field.Draw(sh, x0+13, y, m-15)
 			} else if f.profile.ok {
-				say(sh, x0+13, y, f.profile.v.Plan, f.tone(plain, at))
+				plan := f.profile.v.Plan
+				if engine.TextWidth(plan) > m-15 {
+					plan, _ = cut(plan, m-16)
+					plan += "…" // the card above holds it whole
+				}
+				say(sh, x0+13, y, plan, f.tone(plain, at))
 			}
 		}
 	}
@@ -1296,8 +1320,11 @@ func (f *Floor) drawYou(fb *engine.FrameBuffer) {
 		say(fb, x0+2, l.strip, planLine, dim)
 	}
 	pairs := [][2]string{kWalk, kTab, kHelp, kQuit}
-	if !f.signedIn {
+	switch {
+	case !f.signedIn && f.refused != "":
 		pairs = pairs[1:]
+	case !f.signedIn:
+		pairs[0] = kSignIn
 	}
 	if f.field != nil {
 		pairs = kBack
@@ -1362,6 +1389,7 @@ func (f *Floor) signInLine(fb *engine.FrameBuffer, x, y, w int, what string) {
 // keyYou is You's keys: walk the rows, edit the plan, sign out, or for a guest sign in.
 func (f *Floor) keyYou(k engine.Key, press bool) {
 	rows := f.youRows()
+	f.youSel = min(f.youSel, max(0, len(rows)-1)) // an answer this frame may have taken a row
 	switch k {
 	case engine.KeyUp, 'k':
 		if f.youSel > 0 {
@@ -1376,6 +1404,11 @@ func (f *Floor) keyYou(k engine.Key, press bool) {
 			return
 		}
 		switch {
+		case !f.signedIn && f.refused != "":
+			f.said = f.refused
+		case !f.signedIn && f.signStep == 0:
+			f.signFrom = pgYou
+			f.focus("email", f.email)
 		case !f.signedIn:
 			f.signFrom = pgYou
 			f.focus([]string{"email", "code", "handle"}[f.signStep], "")
@@ -1390,12 +1423,12 @@ func (f *Floor) keyYou(k engine.Key, press bool) {
 // signOut signs the player out as tty1 logout does, and says what it says.
 func (f *Floor) signOut() {
 	f.busy = true
-	f.call(func(ctx context.Context) func() {
-		said, err := f.tty1.Logout(ctx)
+	seat := f.seat
+	f.askArcade(func(ctx context.Context) func() {
+		said, err := f.tty1.Logout(ctx, seat)
 		return func() {
 			f.busy = false
-			f.handle, f.signedIn = f.tty1.Player()
-			if !f.signedIn {
+			if f.sit() || !f.signedIn {
 				f.forget()
 				f.youSel, f.signStep, f.email, f.code = 0, 0, "", ""
 			}
@@ -1409,9 +1442,7 @@ func (f *Floor) signOut() {
 
 // startSignIn takes a guest to You with the email field ready, and back where they were after.
 func (f *Floor) startSignIn() {
-	if f.page != pgYou {
-		f.signFrom = f.page
-	}
+	f.signFrom = f.page
 	f.setPage(pgYou, false)
 	f.signStep, f.code = 0, ""
 	f.focus("email", f.email)
@@ -1433,6 +1464,14 @@ func (f *Floor) focus(which, text string) {
 		tf.MaxLength = 8
 	}
 	f.field, f.fieldFor, f.strip = tf, which, ""
+}
+
+// focusOnYou is a sign-in's answer giving the next step's field the keyboard, if the player is
+// still on You: one who left has the step moved on, and Enter there takes it up.
+func (f *Floor) focusOnYou(which, text string) {
+	if f.page == pgYou {
+		f.focus(which, text)
+	}
 }
 
 // leaveField takes the keyboard back from a field; a yes not given redeems nothing.
@@ -1463,8 +1502,9 @@ func (f *Floor) updateField(in *engine.Input) {
 		f.redeem(f.yes)
 	case "plan":
 		f.busy = true
+		seat := f.seat
 		f.askArcade(func(ctx context.Context) func() {
-			err := f.tty1.SetPlan(ctx, text)
+			err := f.tty1.SetPlan(ctx, seat, text)
 			return func() {
 				f.busy = false
 				switch {
@@ -1496,7 +1536,7 @@ func (f *Floor) updateField(in *engine.Input) {
 					return
 				}
 				f.email, f.signStep = email, 1
-				f.focus("code", "")
+				f.focusOnYou("code", "")
 			}
 		})
 	case "code":
@@ -1512,16 +1552,16 @@ func (f *Floor) updateField(in *engine.Input) {
 				switch {
 				case err == nil && pick:
 					f.code, f.signStep = text, 2
-					f.focus("handle", "")
+					f.focusOnYou("handle", "")
 				case err == nil:
 					f.welcome()
 				case arcade.Kind(err) == "wrong-code" || arcade.Kind(err) == "code":
-					f.focus("code", "")
+					f.focusOnYou("code", "")
 					f.tell(err.Error())
 				default:
 					// A code that worked is used up: the sign-in starts again from the email.
 					f.signStep, f.code = 0, ""
-					f.focus("email", f.email)
+					f.focusOnYou("email", f.email)
 					f.tell(failed(err, words.WhetherCode))
 				}
 			}
@@ -1541,11 +1581,11 @@ func (f *Floor) updateField(in *engine.Input) {
 				case err == nil:
 					f.welcome()
 				case arcade.Kind(err) == "taken" || arcade.Kind(err) == "handle":
-					f.focus("handle", "")
+					f.focusOnYou("handle", "")
 					f.tell(err.Error())
 				default:
 					f.signStep, f.code = 0, ""
-					f.focus("email", f.email)
+					f.focusOnYou("email", f.email)
 					f.tell(failed(err, words.WhetherCreated(handle)))
 				}
 			}
@@ -1557,13 +1597,13 @@ func (f *Floor) updateField(in *engine.Input) {
 func (f *Floor) welcome() {
 	f.field, f.fieldFor = nil, ""
 	f.signStep, f.code = 0, ""
-	f.handle, f.signedIn = f.tty1.Player()
+	f.sit()
 	if !f.signedIn {
 		return
 	}
 	f.forget() // nothing of a guest's floor is the player's
 	f.askPlayer()
-	if f.signFrom != pgYou {
+	if f.page == pgYou && f.signFrom != pgYou {
 		f.setPage(f.signFrom, false)
 	}
 	f.said = words.SignedIn(f.handle)
@@ -1622,11 +1662,14 @@ func (f *Floor) step(i int) {
 	}
 }
 
-// escape is Esc: a game coming home stops; a guest's sign-in started over; then Games.
+// escape is Esc: a game coming home stops; a field is left; a guest's sign-in started over; then
+// Games.
 func (f *Floor) escape() {
 	switch {
 	case f.bringing != "":
 		f.stop()
+	case f.field != nil:
+		f.leaveField() // with the window too small for it, Update sends its Esc here
 	case f.page == pgYou && !f.signedIn && f.signStep > 0:
 		f.signStep, f.code, f.strip = 0, "", ""
 	default:

@@ -2,6 +2,7 @@ package floor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -375,7 +376,16 @@ func TestABoardIsReadAgainAtMostEvery30Seconds(t *testing.T) {
 	}
 	tr = open(t, h, t.TempDir(), 80, 24, True)
 	tr.listed(9)
+	gate := make(chan struct{})
+	h.mu.Lock()
+	h.gate = gate
+	h.mu.Unlock()
 	tr.press('3')
+	tr.held(h, atOnce)
+	for range 30 {
+		tr.frame()
+	}
+	close(gate)
 	tr.until("every board", func(string) bool { return h.count("scores") == 9 })
 	for range 30 {
 		tr.frame()
@@ -386,6 +396,9 @@ func TestABoardIsReadAgainAtMostEvery30Seconds(t *testing.T) {
 	}
 	if n := h.count("scores") - 9; n == 0 || n >= 9 || n != len(tr.f.showing) {
 		t.Errorf("wanted the %d boards in sight read again, got %d: %v", len(tr.f.showing), n, h.asked)
+	}
+	if h.most != atOnce {
+		t.Errorf("wanted %d questions out at most, and as many with more waiting, got %d", atOnce, h.most)
 	}
 }
 
@@ -473,6 +486,36 @@ func TestTheFloorsWordsFit78Columns(t *testing.T) {
 			t.Errorf("the keys panel row %q is wider than the panel", k)
 		}
 	}
+
+	// What is made of a player's words keeps inside the measure too: a plan of 80 characters,
+	// in words and as one, on the card and in the Plan row.
+	for _, plan := range []string{strings.TrimSpace(strings.Repeat("eightball ", 8)), strings.Repeat("p", 80)} {
+		for _, size := range [][2]int{{60, 16}, {80, 24}, {120, 40}} {
+			h := aDay()
+			h.profile.Plan = plan
+			tr := open(t, h, t.TempDir(), size[0], size[1], True)
+			tr.listed(3)
+			screen := tr.to('6', "You", shows("Sign out"))
+			x0, m := tr.f.measure(78)
+			card := false
+			for y, line := range strings.Split(screen, "\n") {
+				r := []rune(line)
+				switch {
+				case y == tr.f.margin():
+					continue // the header spans the window
+				case strings.Contains(line, "┌"):
+					card = true
+				case strings.Contains(line, "└"):
+					card = false
+				case card && (len(r) < x0+m || r[x0] != '│' || r[x0+m-1] != '│'):
+					t.Errorf("%dx%d: a card row crosses its border:\n%s", size[0], size[1], screen)
+				}
+				if len(r) > x0+m && strings.TrimSpace(string(r[x0+m:])) != "" {
+					t.Errorf("%dx%d: a row passes the measure:\n%s", size[0], size[1], screen)
+				}
+			}
+		}
+	}
 }
 
 // A board shows its best ten, and the player's own row on the tenth line when they are outside
@@ -557,9 +600,220 @@ func TestAnotherPlayerBackFromAGameGetsTheirOwnFloor(t *testing.T) {
 	h.mu.Lock()
 	h.handle, h.mark = "bob", ""
 	h.mu.Unlock()
+	tr.f.strip, tr.f.yes = "Something said to ada.", prize{kind: "mark", name: "dot", price: 20}
 	tr.f.Back("putt", nil)
+	if tr.f.strip != "" || tr.f.yes != (prize{}) {
+		t.Errorf("wanted nothing said to or asked of ada kept, got %q, %+v", tr.f.strip, tr.f.yes)
+	}
 	screen := tr.until("bob's profile", func(string) bool { return h.count("profile") == 2 && tr.f.profile.ok })
 	if strings.Contains(head(screen), "★") || !strings.Contains(head(screen), "bob") {
 		t.Errorf("wanted bob's header, with no mark of ada's, got\n%s", screen)
+	}
+}
+
+// held runs frames until n questions are out, every one waiting on the gate.
+func (tr *trip) held(h *house, n int) {
+	tr.t.Helper()
+	tr.until(fmt.Sprint(n, " questions out"), func(string) bool {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return h.out == n
+	})
+}
+
+// A yes waiting for a place is sent under the session it was given under, or not at all: with
+// another player kept by the time it goes, nothing is redeemed.
+func TestAChangeGoesOnlyUnderTheSeatItWasConfirmedUnder(t *testing.T) {
+	h := aDay()
+	tr := open(t, h, t.TempDir(), 120, 40, True)
+	tr.listed(3)
+	tr.to('5', "the counter", shows("You have 120 tickets."))
+	gate := make(chan struct{})
+	h.mu.Lock()
+	h.gate = gate
+	h.mu.Unlock()
+	tr.f.t += reread // Today asks for every board again, the card and who: more than there are places
+	tr.press('2')
+	tr.held(h, atOnce)
+	tr.press('5')
+	tr.press('l') // the dot
+	tr.press(engine.KeyEnter)
+	tr.typed("yes\n")
+	tr.press('1')
+	if tr.press(engine.KeyEnter); tr.f.Play() == "" {
+		t.Fatal("wanted a game started while the yes waits")
+	}
+	h.mu.Lock()
+	h.handle = "bob"
+	h.mu.Unlock()
+	tr.f.Back(tr.f.Play(), nil)
+	close(gate)
+	tr.until("the yes let go", func(string) bool { return h.count("unsent redeem") == 1 })
+	if n := h.count("redeem"); n != 0 {
+		t.Errorf("wanted nothing redeemed under bob, got %v", h.asked)
+	}
+}
+
+// A field lives only on the page that draws it: a sign-in's answer that comes once the player has
+// left You moves the step on and gives no field the keys, and Q on Games quits.
+func TestALateSignInAnswerFocusesNoFieldOffYou(t *testing.T) {
+	h := &house{list: three()}
+	tr := open(t, h, t.TempDir(), 80, 24, True)
+	tr.listed(3)
+	gate := make(chan struct{})
+	h.gate = gate
+	tr.press('S')
+	tr.typed("ada@example.com\n")
+	tr.held(h, 1)
+	tr.press(engine.KeyEscape) // the field
+	tr.press(engine.KeyEscape) // You
+	if tr.f.page != pgGames {
+		t.Fatalf("wanted Games, got page %d", tr.f.page)
+	}
+	close(gate)
+	tr.until("the code's step", func(string) bool { return tr.f.signStep == 1 })
+	if tr.f.field != nil {
+		t.Fatalf("wanted no field on Games, got %q", tr.f.fieldFor)
+	}
+	tr.press('6')
+	tr.press(engine.KeyEnter)
+	if tr.f.fieldFor != "code" {
+		t.Errorf("wanted Enter on You to take up the code, got %q", tr.f.fieldFor)
+	}
+	tr.press(engine.KeyEscape)
+	tr.press(engine.KeyEscape)
+	tr.press(engine.KeyEscape)
+	if err := tr.press('q'); !errors.Is(err, engine.ErrQuit) {
+		t.Errorf("wanted Q on Games to quit, got %v", err)
+	}
+}
+
+// Esc in a window too small for the floor leaves the yes question, which spends nothing, and a
+// field is dropped by any way off its page.
+func TestTheYesIsLeftInASmallWindowAndSpendsNothing(t *testing.T) {
+	h := aDay()
+	tr := open(t, h, t.TempDir(), 80, 24, True)
+	tr.listed(3)
+	tr.to('5', "the counter", shows("You have 120 tickets."))
+	tr.press('l')
+	tr.press(engine.KeyEnter)
+	tr.Resize(50, 14)
+	tr.press(engine.KeyEscape)
+	if tr.f.field != nil || tr.f.page != pgPrizes || tr.f.strip != words.NotRedeemed {
+		t.Fatalf("wanted the question left on Prizes, got %q on page %d, %q", tr.f.fieldFor, tr.f.page, tr.f.strip)
+	}
+	tr.press(engine.KeyEscape)
+	tr.Resize(80, 24)
+	tr.typed("yes\n")
+	for range 30 {
+		tr.frame()
+	}
+	if n := h.count("redeem"); n != 0 || tr.f.page != pgGames {
+		t.Errorf("wanted nothing redeemed and Games, got page %d, %v", tr.f.page, h.asked)
+	}
+	tr.f.focus("plan", "")
+	tr.f.setPage(pgCard, false)
+	if tr.f.field != nil {
+		t.Errorf("wanted the field dropped off its page, got %q", tr.f.fieldFor)
+	}
+}
+
+// A session kept here that tty1 does not use is said, and S and You refuse to sign in over it, as
+// tty1 login does: nothing is asked of the arcade.
+func TestASessionRefusedIsSaidAndNotSignedInOver(t *testing.T) {
+	why := "Signed in as ada at https://relay.usr.games, not at http://127.0.0.1:9, which TTY1_RELAY names. Unset TTY1_RELAY to use that session."
+	h := &house{list: three(), refused: why}
+	tr := open(t, h, t.TempDir(), 80, 24, True)
+	tr.listed(3)
+	tr.until("the refusal", says(why))
+	tr.press('4')
+	tr.press('S')
+	if tr.f.page != pgCard || tr.f.field != nil {
+		t.Fatalf("wanted S refused on Card, got page %d, %q", tr.f.page, tr.f.fieldFor)
+	}
+	tr.until("the refusal again", says(why))
+	tr.press('6')
+	screen := tr.until("You", shows("Unset TTY1_RELAY to use that session."))
+	tr.press(engine.KeyEnter)
+	if tr.f.field != nil || strings.Contains(screen, "Email:") || strings.Contains(screen, "Enter") {
+		t.Errorf("wanted no sign-in offered, got %q\n%s", tr.f.fieldFor, screen)
+	}
+	if n := h.count("login"); n != 0 {
+		t.Errorf("wanted the arcade asked nothing, got %v", h.asked)
+	}
+}
+
+// The tickets spent are said even when putting the prize in use finds the session ended.
+func TestARedeemIsSaidWhenItsUseFindsTheSessionEnded(t *testing.T) {
+	h := aDay()
+	h.refuse = map[string]error{"use": &arcade.Error{Kind: "session", Words: "Not signed in."}}
+	tr := open(t, h, t.TempDir(), 120, 40, True)
+	tr.listed(3)
+	tr.to('5', "the counter", shows("You have 120 tickets."))
+	tr.press('l')
+	tr.press(engine.KeyEnter)
+	tr.typed("yes\n")
+	screen := tr.until("the redeem said", says(words.Redeemed("mark", "dot", 100)))
+	if !strings.Contains(strings.Join(strings.Fields(screen), " "), endedLine) || tr.f.signedIn {
+		t.Errorf("wanted the session ended said too, got\n%s", screen)
+	}
+}
+
+// A shelf or a row an answer took away in the same frame as a key is no crash.
+func TestAKeyAfterAShorterAnswerFindsItsPlace(t *testing.T) {
+	tr := open(t, aDay(), t.TempDir(), 80, 24, True)
+	tr.listed(3)
+	tr.to('5', "the counter", shows("You have 120 tickets."))
+	tr.f.prizeSel = 99
+	tr.press('l')
+	tr.press(engine.KeyEnter)
+	tr.press(engine.KeyEscape)
+	tr.to('6', "You", shows("Sign out"))
+	tr.f.youSel = 99
+	tr.press(engine.KeyDown)
+	tr.f.youSel = 99
+	tr.press(engine.KeyEnter)
+}
+
+// A sign-in started on You comes back to You, whatever page an earlier one started from.
+func TestASignInFromYouStaysOnYou(t *testing.T) {
+	h := &house{list: three()}
+	tr := open(t, h, t.TempDir(), 80, 24, True)
+	tr.listed(3)
+	tr.press('4')
+	tr.press('S') // from Card
+	tr.press(engine.KeyEscape)
+	tr.press('S') // from You
+	tr.typed("ada@example.com\n")
+	tr.until("the code", shows(words.CodeSent))
+	tr.typed("123456\n")
+	tr.until("signed in", func(string) bool { return tr.f.signedIn })
+	if tr.f.page != pgYou {
+		t.Errorf("wanted You, got page %d", tr.f.page)
+	}
+}
+
+// The keys panel offers signing in to a guest alone, and a guest's You says Enter signs in.
+func TestSigningInIsOfferedToAGuestAlone(t *testing.T) {
+	for _, who := range []string{"ada", ""} {
+		tr := open(t, &house{list: three(), handle: who}, t.TempDir(), 80, 24, True)
+		tr.listed(3)
+		tr.press('?')
+		if got := strings.Contains(tr.fb.String(), "sign in"); got != (who == "") {
+			t.Errorf("%q: the panel offers signing in: %v\n%s", who, got, tr.fb.String())
+		}
+		tr.press('?')
+	}
+	tr := open(t, &house{list: three()}, t.TempDir(), 80, 24, True)
+	tr.listed(3)
+	tr.press('6')
+	var foot []string
+	for _, line := range strings.Split(tr.fb.String(), "\n") {
+		if strings.Contains(line, "quit") {
+			foot = strings.Fields(line)
+		}
+	}
+	if len(foot) < 3 || foot[0] != "Enter" || foot[1] != "sign" || foot[2] != "in" {
+		t.Errorf("wanted Enter sign in first in a guest's foot on You, got %q", foot)
 	}
 }

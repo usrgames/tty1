@@ -175,6 +175,48 @@ type house struct {
 	refuse  map[string]error // what a change answers, by its call's name, if set
 	ticket  bool             // a right code finds no account, and a handle is to be picked
 	hold    chan struct{}    // if set, the next profile asked is answered once it is closed
+
+	seat      int           // counts the handles Player has read, as tty1 counts its sessions
+	seen      string        // the handle Player read last
+	refused   string        // why a session kept is not used, if one is not
+	gate      chan struct{} // if set, every question waits for it to close
+	out, most int           // the questions out now, and the most ever out at once
+}
+
+// in is a question coming in: it waits on the gate, if set, and counts the questions out.
+func (h *house) in(ctx context.Context) func() {
+	h.mu.Lock()
+	h.out++
+	h.most = max(h.most, h.out)
+	gate := h.gate
+	h.mu.Unlock()
+	if gate != nil {
+		select {
+		case <-gate:
+		case <-ctx.Done():
+		}
+	}
+	return func() {
+		h.mu.Lock()
+		h.out--
+		h.mu.Unlock()
+	}
+}
+
+// errMoved is a change confirmed under a seat no longer kept: tty1 sends nothing for it.
+var errMoved = errors.New("moved")
+
+// as is a change under the seat it was confirmed under: noted and answered as change does, or
+// with another seat kept by then, noted as not sent.
+func (h *house) as(seat int, call string) error {
+	h.mu.Lock()
+	moved := seat != h.seat
+	h.mu.Unlock()
+	if moved {
+		h.note("unsent " + call)
+		return errMoved
+	}
+	return h.change(call)
 }
 
 func (h *house) note(s string) {
@@ -228,13 +270,17 @@ func (h *house) Picture(_ context.Context, game string) ([]byte, error) {
 	}
 	return nil, fetch.ErrUnreachable
 }
-func (h *house) Player() (string, bool) {
+func (h *house) Player() Seat {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.handle, h.handle != ""
+	if h.handle != h.seen {
+		h.seat, h.seen = h.seat+1, h.handle
+	}
+	return Seat{Handle: h.handle, SignedIn: h.handle != "", N: h.seat, Refused: h.refused}
 }
 func (h *house) Profile(ctx context.Context) (arcade.Profile, error) {
 	h.note("profile")
+	defer h.in(ctx)()
 	h.mu.Lock()
 	p := h.profile
 	p.Handle, p.Mark = h.handle, arcade.Symbol(h.mark)
@@ -250,12 +296,14 @@ func (h *house) Profile(ctx context.Context) (arcade.Profile, error) {
 	}
 	return p, err
 }
-func (h *house) Who(context.Context) ([]arcade.Present, error) {
+func (h *house) Who(ctx context.Context) ([]arcade.Present, error) {
 	h.note("who")
+	defer h.in(ctx)()
 	return make([]arcade.Present, h.present), h.arcade
 }
-func (h *house) Card(context.Context) (arcade.Card, error) {
+func (h *house) Card(ctx context.Context) (arcade.Card, error) {
 	h.note("card")
+	defer h.in(ctx)()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.card == nil {
@@ -265,8 +313,9 @@ func (h *house) Card(context.Context) (arcade.Card, error) {
 	c.Boxes = slices.Clone(c.Boxes)
 	return c, h.arcade
 }
-func (h *house) Counter(context.Context) (arcade.Counter, error) {
+func (h *house) Counter(ctx context.Context) (arcade.Counter, error) {
 	h.note("counter")
+	defer h.in(ctx)()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	c := h.counter
@@ -284,8 +333,8 @@ func (h *house) change(call string) error {
 	}
 	return h.arcade
 }
-func (h *house) SetCardOff(_ context.Context, off bool) error {
-	err := h.change(fmt.Sprint("cardoff ", off))
+func (h *house) SetCardOff(_ context.Context, seat int, off bool) error {
+	err := h.as(seat, fmt.Sprint("cardoff ", off))
 	if err == nil {
 		h.mu.Lock()
 		h.card.Off = off
@@ -293,8 +342,8 @@ func (h *house) SetCardOff(_ context.Context, off bool) error {
 	}
 	return err
 }
-func (h *house) Redeem(_ context.Context, kind, name string, price int) (int, error) {
-	if err := h.change(fmt.Sprintf("redeem %s %s %d", kind, name, price)); err != nil {
+func (h *house) Redeem(_ context.Context, seat int, kind, name string, price int) (int, error) {
+	if err := h.as(seat, fmt.Sprintf("redeem %s %s %d", kind, name, price)); err != nil {
 		return 0, err
 	}
 	h.mu.Lock()
@@ -307,8 +356,8 @@ func (h *house) Redeem(_ context.Context, kind, name string, price int) (int, er
 	}
 	return h.counter.Tickets, nil
 }
-func (h *house) Use(_ context.Context, kind, name string) error {
-	err := h.change("use " + kind + " " + name)
+func (h *house) Use(_ context.Context, seat int, kind, name string) error {
+	err := h.as(seat, "use "+kind+" "+name)
 	if err == nil {
 		h.mu.Lock()
 		h.counter.Uses[kind] = name
@@ -321,8 +370,8 @@ func (h *house) Use(_ context.Context, kind, name string) error {
 	}
 	return err
 }
-func (h *house) SetPlan(_ context.Context, plan string) error {
-	err := h.change("plan " + plan)
+func (h *house) SetPlan(_ context.Context, seat int, plan string) error {
+	err := h.as(seat, "plan "+plan)
 	if err == nil {
 		h.mu.Lock()
 		h.profile.Plan = strings.TrimSpace(plan)
@@ -330,7 +379,10 @@ func (h *house) SetPlan(_ context.Context, plan string) error {
 	}
 	return err
 }
-func (h *house) Login(_ context.Context, email string) error { return h.change("login " + email) }
+func (h *house) Login(ctx context.Context, email string) error {
+	defer h.in(ctx)()
+	return h.change("login " + email)
+}
 func (h *house) Code(_ context.Context, email, code string) (bool, error) {
 	if err := h.change("code " + email + " " + code); err != nil {
 		return false, err
@@ -352,15 +404,23 @@ func (h *house) Create(_ context.Context, handle string) error {
 	h.handle = handle
 	return nil
 }
-func (h *house) Logout(context.Context) (string, error) {
+func (h *house) Logout(_ context.Context, seat int) (string, error) {
+	h.mu.Lock()
+	moved := seat != h.seat
+	h.mu.Unlock()
+	if moved {
+		h.note("unsent logout")
+		return "", errMoved
+	}
 	h.note("logout")
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.handle = ""
 	return "Signed out.", nil
 }
-func (h *house) Stamps(context.Context) (arcade.Stamps, error) {
+func (h *house) Stamps(ctx context.Context) (arcade.Stamps, error) {
 	h.note("stamps")
+	defer h.in(ctx)()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.noStamps {
@@ -383,8 +443,9 @@ func stampsOf(t *testing.T, body string) arcade.Stamps {
 	}
 	return s
 }
-func (h *house) Scores(_ context.Context, game string) (arcade.Board, error) {
+func (h *house) Scores(ctx context.Context, game string) (arcade.Board, error) {
 	h.note("scores " + game)
+	defer h.in(ctx)()
 	return h.boards[game], h.arcade
 }
 func (h *house) Bring(ctx context.Context, game string, progress func(done, of int64)) error {

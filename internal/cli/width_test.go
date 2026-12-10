@@ -63,6 +63,8 @@ var longest = map[string]string{
 	// what package words says, given the longest of what it is given
 	"words.SigningAt(a.Relay)":                              words.SigningAt("https://relay.usr.games"),
 	"words.SignedIn(signed.Handle)":                         words.SignedIn(strings.Repeat("h", 16)),
+	"words.Already(s.Handle)":                               words.Already(strings.Repeat("h", 16)),
+	"words.Already(kept.Handle)":                            words.Already(strings.Repeat("h", 16)),
 	"words.Marked(p.Handle, p.Mark)":                        words.Marked(strings.Repeat("h", 16), "★"),
 	"words.Since(p.Since)":                                  words.Since("2026-11-29"),
 	"words.Balance(*p.Tickets)":                             words.Balance(99999),

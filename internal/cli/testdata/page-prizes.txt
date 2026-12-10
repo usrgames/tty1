@@ -4,7 +4,7 @@ ada at 80x24
 
   MARKS, beside your handle                              You have 120 tickets.
     none     •       ♠
-    in use   20      40
+             20      in use
 
   TITLES, on your profile
     none     night owl
@@ -18,7 +18,7 @@ ada at 80x24
     maple    ebony
     in use   1500
 
-
+                                                                    Enter  use
 
 
  ←↑↓→ walk   Tab pages   ? keys   Q quit
@@ -26,7 +26,7 @@ ada at 80x24
 
 ada at 120x40
 
- #!/usr/games                          Games  Today  Boards  Card  [Prizes]  You                      wed 9 dec   ada ★
+ #!/usr/games                          Games  Today  Boards  Card  [Prizes]  You                      wed 9 dec   ada ♠
 
 
 
@@ -38,7 +38,7 @@ ada at 120x40
 
                       MARKS, beside your handle                              You have 120 tickets.
                         none     •       ♠
-                        in use   20      40
+                                 20      in use
 
                       TITLES, on your profile
                         none     night owl
@@ -60,7 +60,7 @@ ada at 120x40
 
 
 
-
+                                                                                        Enter  use
 
 
  ←↑↓→ walk   Tab pages   ? keys   Q quit
@@ -71,7 +71,7 @@ ada at 60x16
 
   MARKS, beside your handle          You have 120 tickets.
     none     •       ♠
-    in use   20      40
+             20      in use
 
   TITLES, on your profile
     none     night owl
@@ -79,7 +79,7 @@ ada at 60x16
 
   FELTS, for breakshot's table
 
-
+                                                Enter  use
 
 
  ←↑↓→ walk   Tab pages   ? keys   Q quit
