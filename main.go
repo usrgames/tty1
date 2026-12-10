@@ -2,8 +2,8 @@
 // starts them.
 //
 //	tty1 ls
+//	tty1 rustwake
 //	tty1 install rustwake
-//	tty1 run rustwake
 //	tty1 doctor
 //	tty1 man rustwake
 //

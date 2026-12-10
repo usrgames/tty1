@@ -425,8 +425,9 @@ func TestANewPlayerSignsUpAndStaysSignedIn(t *testing.T) {
 	w.answers("player@example.com", "123456", "kyro")
 	status, out, errs := w.run("login")
 	want := "Signing in at " + f.srv.URL + ", which TTY1_RELAY names.\n" +
-		"Email: A code is on its way to player@example.com. It is good for 10 minutes.\n" +
-		"Code: Pick a handle, the name other players see: 3 to 16 lowercase letters and digits.\n" +
+		"Email: A code is on its way to you. It is good for 10 minutes.\n" +
+		"Code: Pick a handle, the name other players see.\n" +
+		"3 to 16 lowercase letters and digits.\n" +
 		"Handle: Signed in as kyro.\n"
 	if status != 0 || out != want {
 		t.Fatalf("login = %d\n%q\nwant\n%q\n%s", status, out, want, errs)
@@ -469,7 +470,7 @@ func TestAWrongCodeIsAskedForAgainUntilTheArcadeEndsIt(t *testing.T) {
 	w, _ = signingIn(t)
 	w.answers("player@example.com", "000001", "000002", "000003", "000004", "000005", "123456")
 	status, _, errs := w.run("login")
-	if status != 1 || !strings.HasSuffix(errs, "No code is waiting for that email, or it ended; ask for a new one. tty1 login asks for one.\n") {
+	if status != 1 || !strings.HasSuffix(unfit(errs), "No code is waiting for that email, or it ended; ask for a new one. tty1 login asks for one. ") {
 		t.Errorf("login with five wrong codes = %d %q, want it to stop when the arcade ends the code", status, errs)
 	}
 	if _, ok := w.session(); ok {
@@ -486,7 +487,7 @@ func TestAHandleTakenOrMisshapenIsAskedForAgain(t *testing.T) {
 	want := "A handle is 3 to 16 lowercase letters and digits.\n" +
 		"A handle is 3 to 16 lowercase letters and digits, and not one the arcade keeps for itself.\n" +
 		"That handle is taken.\n"
-	if status != 0 || errs != want || !strings.HasSuffix(out, "Signed in as kyro2.\n") {
+	if status != 0 || unfit(errs) != unfit(want) || !strings.HasSuffix(out, "Signed in as kyro2.\n") {
 		t.Errorf("login = %d %q\nerrors %q\nwant %q", status, out, errs, want)
 	}
 	// Kyro! was turned away here, before the arcade was asked.
@@ -532,7 +533,7 @@ func TestLogoutWithTheArcadeGoneForgetsTheSessionAllTheSame(t *testing.T) {
 	w.answers("player@example.com", "123456", "kyro")
 	w.run("login")
 	f.srv.Close()
-	if status, out, _ := w.run("logout"); status != 0 || out != "Signed out here. The arcade could not be reached, so tty1 cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused.\n" {
+	if status, out, _ := w.run("logout"); status != 0 || unfit(out) != "Signed out here. The arcade could not be reached, so tty1 cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused. " {
 		t.Errorf("logout with the arcade gone = %d %q", status, out)
 	}
 	if _, ok := w.session(); ok {
@@ -548,7 +549,7 @@ func TestLogoutTheArcadeRefusedSaysItCouldNotBeTold(t *testing.T) {
 			refuse(rw, http.StatusTooManyRequests, "busy", "sign-in is busy; try again in a minute")
 		}
 	})
-	if status, out, _ := w.run("logout"); status != 0 || out != "Signed out here; the arcade could not be told, so the session ends by itself after 180 days unused.\n" {
+	if status, out, _ := w.run("logout"); status != 0 || out != "Signed out here; the arcade could not be told,\nso the session ends by itself after 180 days unused.\n" {
 		t.Errorf("logout the arcade refused = %d %q", status, out)
 	}
 	if _, ok := w.session(); ok || len(f.tokens) != 1 {
@@ -563,10 +564,10 @@ func TestOnlyLogoutUsesASessionOthersCanRead(t *testing.T) {
 	path := w.app.Shelf.Session()
 	os.Chmod(path, 0o644)
 	calls := len(f.calls)
-	refused := path + " can be read by others on this machine, so tty1 will not use it; tty1 logout ends the session it holds and removes it\n"
+	refused := path + " can be read by others on this machine, so tty1 will not use it; tty1 logout ends the session it holds and removes it. "
 	for _, command := range [][]string{{"whoami"}, {"who"}, {"profile"}, {"plan"}, {"scores", "breakshot"}, {"prizes"}, {"redeem", "mark", "dot"}, {"use", "mark", "dot"}, {"account", "delete"}, {"login"}} {
 		w.answers("kyro")
-		if status, _, errs := w.run(command...); status != 1 || errs != refused {
+		if status, _, errs := w.run(command...); status != 1 || unfit(errs) != refused {
 			t.Errorf("%v = %d %q, want %q", command, status, errs, refused)
 		}
 	}
@@ -590,7 +591,7 @@ func TestLogoutOfASessionOthersCanReadWithTheArcadeGone(t *testing.T) {
 	w, f := signedInAs(t, "kyro")
 	os.Chmod(w.app.Shelf.Session(), 0o644)
 	f.srv.Close()
-	if status, out, _ := w.run("logout"); status != 0 || out != "Signed out here. The arcade could not be reached, so tty1 cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused.\n" {
+	if status, out, _ := w.run("logout"); status != 0 || unfit(out) != "Signed out here. The arcade could not be reached, so tty1 cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused. " {
 		t.Errorf("logout with the arcade gone = %d %q", status, out)
 	}
 	if _, err := os.Stat(w.app.Shelf.Session()); !errors.Is(err, os.ErrNotExist) {
@@ -605,7 +606,7 @@ func TestLogoutSendsASessionOthersCanReadNowhereElse(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.Chmod(w.app.Shelf.Session(), 0o644)
-	if status, _, errs := w.run("logout"); status != 1 || !strings.Contains(errs, "Signed in as kyro at https://relay.example.invalid, not at "+f.srv.URL) {
+	if status, _, errs := w.run("logout"); status != 1 || !strings.Contains(unfit(errs), "Signed in as kyro at https://relay.example.invalid, not at "+f.srv.URL) {
 		t.Errorf("logout of a session at another relay = %d %q", status, errs)
 	}
 	if len(f.calls) != 0 {
@@ -693,7 +694,7 @@ func TestOnlyTheWayBackToTheArcadeIsAdvised(t *testing.T) {
 	// A relay named in the file is never advised: someone else may have put it there.
 	at("https://relay.example.com")
 	w.app.Relay = arcade.Relay
-	if _, _, errs := w.run("whoami"); strings.Contains(errs, "TTY1_RELAY") || !strings.Contains(errs, "remove "+w.app.Shelf.Session()) {
+	if _, _, errs := w.run("whoami"); strings.Contains(errs, "TTY1_RELAY") || !strings.Contains(unfit(errs), "remove "+w.app.Shelf.Session()) {
 		t.Errorf("signed in at another relay: %q, want it to say where the session is, and no advice to go there", errs)
 	}
 	if len(f.calls) != 0 {
@@ -722,7 +723,7 @@ func TestTheEdgesPageIsNoAnswer(t *testing.T) {
 	w, f := signingIn(t)
 	f.broken = true
 	w.answers("player@example.com")
-	if status, _, errs := w.run("login"); status != 1 || errs != "The arcade did not answer, so tty1 cannot say whether a code was sent. tty1 login asks for a new one.\n" {
+	if status, _, errs := w.run("login"); status != 1 || unfit(errs) != "The arcade did not answer, so tty1 cannot say whether a code was sent. tty1 login asks for a new one. " {
 		t.Errorf("login with the arcade's sign-in down = %d %q", status, errs)
 	}
 }
@@ -875,7 +876,7 @@ func TestAfterTheCallNoAnswerIsNotNothingDone(t *testing.T) {
 					t.Errorf("%s: the session was kept here", name)
 				}
 			}
-			if status != wantStatus || said != want {
+			if status != wantStatus || unfit(said) != unfit(want) {
 				t.Errorf("%s = %d %q, want %d %q", name, status, said, wantStatus, want)
 			}
 			if way.lost == nil {
@@ -1039,7 +1040,7 @@ func TestLoginAfterACallNoAnswerIsNotNothingDone(t *testing.T) {
 			w.err.Reset()
 			status := w.app.Run(ctx, []string{"login"})
 			stop()
-			if want := way.why + c.said; status != 1 || w.err.String() != want {
+			if want := way.why + c.said; status != 1 || unfit(w.err.String()) != unfit(want) {
 				t.Errorf("%s: login = %d %q, want 1 %q", name, status, w.err.String(), want)
 			}
 			if _, ok := w.session(); ok {

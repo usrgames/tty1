@@ -20,31 +20,31 @@ func (a *App) man(rest []string) error {
 	var page string
 	switch {
 	case !fetch.Name(name):
-		return fmt.Errorf("%q is not the name of a game. tty1 ls lists them", name)
+		return fmt.Errorf("%q is not the name of a game. tty1 ls lists them.", name)
 	case name == "tty1":
 		var err error
 		if page, err = a.ownPage(); err != nil {
-			return fmt.Errorf("tty1 could not write its manual page where man can read it: %w", err)
+			return fmt.Errorf("tty1 could not write its manual page where man can read it: %w.", err)
 		}
 	case reserved[name]:
-		return fmt.Errorf("%s is not a game, and tty1 holds no page for it", name)
+		return fmt.Errorf("%s is not a game, and tty1 holds no page for it.", name)
 	default:
 		// A game of a program's is in the program's page.
 		program, installed := a.home(name)
 		if !installed {
-			return fmt.Errorf("%s is not installed, and its manual page comes with it. Bring it home with: tty1 install %s", name, name)
+			return fmt.Errorf("%s is not installed, and its manual page comes with it. tty1 install %s brings it home.", name, name)
 		}
 		var ok bool
 		if page, ok = a.Shelf.Manual(program); !ok {
-			return fmt.Errorf("%s came without a manual page", program)
+			return fmt.Errorf("%s came without a manual page.", name)
 		}
 	}
 	man, err := exec.LookPath("man")
 	if err != nil {
-		return fmt.Errorf("this machine has no man to show a page with. The page is the file %s", page)
+		return fmt.Errorf("This machine has no man to show a page with. The file %s holds the page.", page)
 	}
 	if err := a.Exec(man, []string{"man", page}, a.Environ); err != nil {
-		return fmt.Errorf("man could not be started: %w", err)
+		return fmt.Errorf("tty1 could not start man: %w.", err)
 	}
 	return nil
 }

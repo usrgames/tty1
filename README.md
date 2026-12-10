@@ -4,16 +4,18 @@ The launcher of usr.games, an arcade in your terminal: one command that brings t
 
 ```sh
 tty1 ls                 # the games, what you have, and what is newer
-tty1 install rustwake   # bring a game home
-tty1 run rustwake       # start it
+tty1 rustwake           # start a game, bringing it home first if need be
+tty1 install rustwake   # bring a game home without starting it
 tty1 update             # bring everything up to date, tty1 included
 tty1 doctor             # say what this terminal can do
 tty1 man rustwake       # a game's manual page, or tty1's own with no name
 ```
 
+`tty1 run rustwake` does the same as `tty1 rustwake`. A command's own name, such as `ls`, is always the command and never a game's.
+
 A game with no release yet is listed as having none.
 
-A program that holds several games, as merryround does, has a row for each of them in `tty1 ls`, and each starts by its name: `tty1 run ringroll` starts merryround, opened at ringroll. `tty1 install ringroll` brings merryround home, and keeps beside it which of its games have rows, so that this needs no network. Signed in, a row also shows today's best, yours, and your stamps.
+Some games come in one program with others. Each has its own row in `tty1 ls` and starts by its name: `tty1 putt` brings home the program that holds it, opened at putt, and keeps beside it which of its games have rows, so that each starts with no network after. Signed in, a row also shows today's best, yours, and your stamps.
 
 ## Install
 
@@ -42,6 +44,7 @@ The archive holds `tty1`, its `LICENSE`, its manual page, `tty1.1`, and `NOTICES
 - **An archive is unpacked strictly.** Plain files with plain names, and nothing else: a path, a link, a device, or more than a release can hold stops it.
 - **A game is put in place whole.** It is unpacked beside where it will live and moved in with one step. If anything fails, the game that was there is as it was.
 - **It does not go back.** A "newest" release that is older than the one installed is refused, since that is what a release put back by someone else looks like. So is one older than the release the site's list of games names, on a first install as on an update. If the list cannot be read, the install goes ahead and says it could not check.
+- **A game is brought home only if the list names it.** `tty1 rustwake` and `tty1 run rustwake` bring a game that is not installed home before they start it, and only a game the site's list of games names: a word the list does not name downloads nothing, and with no list nothing new is brought home.
 - **The list of games is not trusted.** It says what to offer, and how old a release may be at least. Whatever it says, `tty1` installs only what the studio signed under that exact name. A row of the list leads only to a program the list also gives; one that names another is left out, and `tty1 ls` says which.
 - **`tty1` replaces itself only if a release built it.** Built with `go install`, it says to update the same way.
 
@@ -64,7 +67,7 @@ Signed in, `tty1 who` lists the players in the arcade now and their games, and `
 
 `tty1 card` shows this week's card, the same for everyone: its boxes, each a game and one of its stamps, which of them your runs have punched, and how many. A new card comes each Monday, UTC. `tty1 card --off` turns it off for you, so your runs punch no boxes and the card earns you nothing; `tty1 card --on` turns it on again, from your next run.
 
-A game never gets the session. Signed in, `tty1 run` asks the arcade for a token for playing, for 5 seconds at most, and gives the game `TTY1_PLAY` and `TTY1_RELAY`. The token opens the arcade's lobby, posts your runs and reads the day's board as you, and does nothing else: it cannot spend your tickets or change your account. It ends after 12 hours or when you sign out. Without one, the game plays as a guest, and a line says why.
+A game never gets the session. Signed in, starting a game asks the arcade for a token for playing, for 5 seconds at most, and gives the game `TTY1_PLAY` and `TTY1_RELAY`. The token opens the arcade's lobby, posts your runs and reads the day's board as you, and does nothing else: it cannot spend your tickets or change your account. It ends after 12 hours or when you sign out. Without one, the game plays as a guest, and a line says why.
 
 ## The prize counter
 

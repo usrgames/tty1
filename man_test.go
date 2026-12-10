@@ -46,6 +46,16 @@ func TestThePageNamesEveryCommandTheHelpNames(t *testing.T) {
 			continue
 		}
 		commands++
+		// A game's name alone, as in tty1 NAME, is a word the player puts in: italic in the page.
+		if words[1] == "NAME" {
+			if !strings.Contains(synopsis, ".B tty1\n.I name\n") {
+				t.Errorf("the help names `tty1 NAME`, and the page's synopsis does not")
+			}
+			if !strings.Contains(description, `.BI "tty1 " name`) {
+				t.Errorf("the help names `tty1 NAME`, and the page does not describe it")
+			}
+			continue
+		}
 		// A command that takes a word, as account takes delete, has it on the same line.
 		if !strings.Contains(synopsis, ".B tty1 "+words[1]+"\n") && !strings.Contains(synopsis, ".B tty1 "+strings.Join(words[1:min(3, len(words))], " ")+"\n") {
 			t.Errorf("the help names `tty1 %s`, and the page's synopsis does not", words[1])

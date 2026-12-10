@@ -1,7 +1,11 @@
-.TH TTY1 1 2026-12-06 usr.games "General Commands Manual"
+.TH TTY1 1 2026-12-09 usr.games "General Commands Manual"
 .SH NAME
 tty1 \- the usr.games launcher
 .SH SYNOPSIS
+.B tty1
+.I name
+.RI [ argument " ...]"
+.br
 .B tty1 ls
 .br
 .B tty1 install
@@ -59,6 +63,14 @@ brings the games of usr.games home, keeps them current, and starts them.
 It keeps what it installs in one folder of its own and puts nothing on your
 .BR PATH .
 .TP
+.BI "tty1 " name " \fR[\fIargument\fR ...]"
+Starts a game by its name alone, as
+.B tty1 run
+does.
+A command's own name, such as
+.BR ls ,
+is always the command, and never a game's.
+.TP
 .B tty1 ls
 Lists the games: how many play each, which are installed, and which have a
 newer release.
@@ -91,7 +103,12 @@ built with
 is updated the same way it was installed, and says so.
 .TP
 .BI "tty1 run " name " \fR[\fIargument\fR ...]"
-Starts an installed game and hands it the rest of the line.
+Starts a game and hands it the rest of the line.
+A game not yet installed is brought home first, as
+.B tty1 install
+brings it, and then started.
+Only a game the list of games names is brought home: a word it does not
+name downloads nothing, and with no list nothing is brought home.
 A game that a program holds starts the program, opened at that game: its
 name is handed last, after the rest of the line.
 The game takes the place of
@@ -195,7 +212,7 @@ and
 .BR "tty1 use mark none" .
 A mark and a title show to signed-in players wherever your handle does.
 A felt and a cue are drawn by the game, from the next time
-.B tty1 run
+.B tty1
 starts it.
 .TP
 .BR "tty1 plan " [\fItext\fR]
@@ -367,8 +384,11 @@ The reason is on the standard error.
 .B 2
 The command line was not understood.
 .PP
+.B tty1
+.I name
+and
 .B tty1 run
-ends with the status of the game it started.
+end with the status of the game they started.
 .B tty1 doctor
 fails only where a game could not run at all: where its input or its output
 is not a terminal.

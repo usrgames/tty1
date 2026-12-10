@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,6 +83,10 @@ func (w *world) list(names ...string) {
 	}
 	w.files["/etc/games.json"] = []byte(`{"schema": 1, "games": [` + strings.Join(games, ",") + `]}`)
 }
+
+// unfit puts back on one line what fit broke over several, for a test that reads the words and
+// not the lines. TestEveryLineFits holds the lines.
+func unfit(s string) string { return strings.ReplaceAll(s, "\n", " ") }
 
 // run runs tty1 with a command line and returns its exit status and what it printed.
 func (w *world) run(args ...string) (status int, out, errs string) {
@@ -181,31 +186,33 @@ func TestAGameIsBroughtHomeStartedAndKeptCurrent(t *testing.T) {
 	w.publish("tty1", "v1.0.0", rel{}) // tty1's own release, the one it runs, as GitHub always has
 	w.publish("rustwake", "v0.1.0", rel{})
 
-	if status, out, errs := w.run("ls"); status != 0 || !strings.Contains(out, "rustwake(6)") || !strings.Contains(out, "not installed, v0.1.0 is out") || !strings.Contains(out, "breakshot(6)") || !strings.Contains(out, "no release yet") {
-		t.Fatalf("ls before anything is installed: status %d\n%s%s", status, out, errs)
+	ls := func(rustwake string) string {
+		return "GAME          PLAYERS  HOME" + strings.Repeat(" ", max(len(rustwake), len("no release yet"))-2) + "ABOUT\n" +
+			fmt.Sprintf("breakshot(6)  1p       %-*s  A game called breakshot.\n", max(len(rustwake), len("no release yet")), "no release yet") +
+			fmt.Sprintf("rustwake(6)   1p       %-*s  A game called rustwake.\n", max(len(rustwake), len("no release yet")), rustwake)
 	}
-	if status, _, errs := w.run("run", "rustwake"); status != 1 || !strings.Contains(errs, "tty1 install rustwake") {
-		t.Errorf("run before it is installed: wanted to be told how to install it, got %d: %s", status, errs)
+	if status, out, errs := w.run("ls"); status != 0 || out != ls("no") {
+		t.Fatalf("ls before anything is installed = %d\n%s%s\nwant\n%s", status, out, errs, ls("no"))
 	}
-	if status, out, errs := w.run("install", "rustwake"); status != 0 || !strings.Contains(out, "rustwake v0.1.0 is home") {
-		t.Fatalf("install: status %d\n%s%s", status, out, errs)
+	if status, out, errs := w.run("install", "rustwake"); status != 0 || out != "Bringing rustwake home...\nrustwake is home. Start it with: tty1 rustwake\n" || errs != "" {
+		t.Fatalf("install = %d %q %q", status, out, errs)
 	}
 	w.clean()
 	if status, out, errs := w.run("run", "rustwake", "--fast", "two words"); status != 0 || out != "rustwake v0.1.0 --fast two words\n" {
 		t.Errorf("run: wanted the game started with what followed its name, got %d: %q %s", status, out, errs)
 	}
-	if status, out, _ := w.run("install", "rustwake"); status != 0 || !strings.Contains(out, "already here") {
-		t.Errorf("install again: wanted to be told it is already here, got %d: %s", status, out)
+	if status, out, _ := w.run("install", "rustwake"); status != 0 || out != "rustwake v0.1.0 is already here.\n" {
+		t.Errorf("install again: wanted to be told it is already here, got %d: %q", status, out)
 	}
-	if status, out, _ := w.run("ls"); status != 0 || !strings.Contains(out, "v0.1.0") || strings.Contains(out, "is out") {
-		t.Errorf("ls once it is current: got %d\n%s", status, out)
+	if status, out, errs := w.run("ls"); status != 0 || out != ls("yes") {
+		t.Errorf("ls once it is current = %d\n%s%s\nwant\n%s", status, out, errs, ls("yes"))
 	}
 
 	w.publish("rustwake", "v0.2.0", rel{})
-	if status, out, _ := w.run("ls"); status != 0 || !strings.Contains(out, "v0.1.0, v0.2.0 is out") {
-		t.Errorf("ls with a newer release out: got %d\n%s", status, out)
+	if status, out, errs := w.run("ls"); status != 0 || out != ls("yes, a newer one is out") {
+		t.Errorf("ls with a newer release out = %d\n%s%s\nwant\n%s", status, out, errs, ls("yes, a newer one is out"))
 	}
-	if status, out, errs := w.run("update"); status != 0 || !strings.Contains(out, "rustwake is now v0.2.0, up from v0.1.0") {
+	if status, out, errs := w.run("update"); status != 0 || !strings.HasPrefix(out, "Bringing rustwake home...\nrustwake is now v0.2.0, up from v0.1.0.\n") {
 		t.Fatalf("update: status %d\n%s%s", status, out, errs)
 	}
 	w.clean()
@@ -272,7 +279,7 @@ func TestAnInstallStopsBeforeAnythingIsPutInPlace(t *testing.T) {
 			}
 			tt.publish(w)
 			status, out, errs := w.run(command, "rustwake")
-			if status != 1 || !strings.Contains(errs, tt.says) {
+			if status != 1 || !strings.Contains(unfit(errs), tt.says) {
 				t.Errorf("%s, on %s: wanted it to fail saying %q, got %d: %s%s", tt.what, command, tt.says, status, out, errs)
 			}
 			if v, _ := w.app.Shelf.Version("rustwake"); v != "v0.1.0" {
@@ -298,7 +305,7 @@ func TestNoReleaseOlderThanTheListIsTaken(t *testing.T) {
 	w := newWorld(t)
 	w.publish("rustwake", "v0.1.0", rel{})
 	w.listAt("rustwake", "v0.2.0")
-	if status, _, errs := w.run("install", "rustwake"); status != 1 || !strings.Contains(errs, "older than the v0.2.0 the list of games names") {
+	if status, _, errs := w.run("install", "rustwake"); status != 1 || !strings.Contains(unfit(errs), "older than the v0.2.0 the list of games names") {
 		t.Errorf("wanted a first install of a release older than the list refused, got %d: %s", status, errs)
 	}
 	if v, ok := w.app.Shelf.Version("rustwake"); ok {
@@ -346,7 +353,7 @@ func TestNoReleaseOlderThanTheListIsTaken(t *testing.T) {
 	w = newWorld(t)
 	w.publish("rustwake", "v0.1.0", rel{})
 	delete(w.files, "/etc/games.json")
-	if status, _, errs := w.run("install", "rustwake"); status != 0 || !strings.Contains(errs, "could not check that rustwake v0.1.0 is the newest release") {
+	if status, _, errs := w.run("install", "rustwake"); status != 0 || !strings.Contains(unfit(errs), "could not check that rustwake v0.1.0 is the newest release") {
 		t.Errorf("wanted v0.1.0 installed, with a word that it could not be checked, got %d: %s", status, errs)
 	}
 }
@@ -386,7 +393,7 @@ func TestUpdateDoesNotInstall(t *testing.T) {
 	w := newWorld(t)
 	w.publish("tty1", "v1.0.0", rel{}) // tty1's own release, the one it runs, as GitHub always has
 	w.publish("rustwake", "v0.1.0", rel{})
-	if status, _, errs := w.run("update", "rustwake"); status != 1 || !strings.Contains(errs, "tty1 install rustwake") {
+	if status, _, errs := w.run("update", "rustwake"); status != 1 || errs != "rustwake is not installed. tty1 install rustwake brings it home.\n" {
 		t.Errorf("update of a game not installed: wanted to be told how to install it, got %d: %s", status, errs)
 	}
 	if _, installed := w.app.Shelf.Version("rustwake"); installed {
@@ -407,11 +414,14 @@ func TestWithNoNetworkWhatIsInstalledStillShowsAndRuns(t *testing.T) {
 	w.app.Net.Site, w.app.Net.Releases = dead.URL, dead.URL
 	dead.Close()
 
-	if status, out, errs := w.run("ls"); status != 0 || !strings.Contains(out, "rustwake(6)") || !strings.Contains(out, "v0.1.0, newest unknown") || !strings.Contains(errs, "could not be reached") {
+	// With no list there is no one to play or blurb to show, so those columns take no room.
+	if status, out, errs := w.run("ls"); status != 0 || out != "GAME         HOME\nrustwake(6)  yes, newest unknown\n" || !strings.Contains(errs, "could not be reached") {
 		t.Errorf("ls: wanted what is installed, and to be told the list could not be read, got %d\n%s%s", status, out, errs)
 	}
-	if status, out, _ := w.run("run", "rustwake"); status != 0 || out != "rustwake v0.1.0 \n" {
-		t.Errorf("run: wanted the game started with no network, got %d: %q", status, out)
+	for _, args := range [][]string{{"run", "rustwake"}, {"rustwake"}} {
+		if status, out, _ := w.run(args...); status != 0 || out != "rustwake v0.1.0 \n" {
+			t.Errorf("%v: wanted the game started with no network, got %d: %q", args, status, out)
+		}
 	}
 	for _, command := range [][]string{{"install", "breakshot"}, {"update", "rustwake"}, {"update"}} {
 		if status, _, errs := w.run(command...); status != 1 || !strings.Contains(errs, "could not be reached") {
@@ -442,8 +452,8 @@ func TestTheListIsPrintedAsWordsOnly(t *testing.T) {
 	w := newWorld(t)
 	w.files["/etc/games.json"] = []byte(`{"schema": 1, "games": [{"name": "rustwake", "players": "1p\u001b[2J\u009b2J", "blurb": "Clear\u001b[31m the\u0007 plant.\r\nsecond\u2028 line\u202e"}]}`)
 	status, out, _ := w.run("ls")
-	if status != 0 || len(acted(out)) != 0 || strings.Count(out, "\n") != 1 || !strings.Contains(out, "Clear[31m the plant.second line") {
-		t.Errorf("wanted one line of words, got %d: %q", status, out)
+	if status != 0 || len(acted(out)) != 0 || strings.Count(out, "\n") != 2 || !strings.Contains(out, "Clear[31m the plant.second line") {
+		t.Errorf("wanted the heading and one line of words, got %d: %q", status, out)
 	}
 }
 
@@ -510,7 +520,7 @@ func TestTty1ReplacesItselfWholeOrNotAtAll(t *testing.T) {
 		w := newWorld(t)
 		tt.arrange(w)
 		status, out, errs := w.run("update")
-		if status != tt.status || !strings.Contains(out+errs, tt.says) {
+		if status != tt.status || !strings.Contains(unfit(out+errs), tt.says) {
 			t.Errorf("%s: wanted status %d saying %q, got %d: %s%s", tt.what, tt.status, tt.says, status, out, errs)
 		}
 		if got := read(w); got != "the tty1 that is running" {
@@ -532,12 +542,96 @@ func TestTheCommandLineIsUnderstoodOrSaidNotToBe(t *testing.T) {
 			t.Errorf("%v: wanted the version, got %d: %q", args, status, out)
 		}
 	}
-	for _, args := range [][]string{{"ls", "more"}, {"install"}, {"install", "a", "b"}, {"update", "a", "b"}, {"run"}, {"rustwake"}, {"--frobnicate"}} {
+	for _, args := range [][]string{{"ls", "more"}, {"install"}, {"install", "a", "b"}, {"update", "a", "b"}, {"run"}, {"--frobnicate"}} {
 		if status, out, errs := w.run(args...); status != 2 || out != "" || !strings.Contains(errs, "tty1 help") {
 			t.Errorf("%v: wanted status 2 and a pointer to the help, got %d: %s%s", args, status, out, errs)
 		}
 	}
-	if _, _, errs := w.run("rustwake"); !strings.Contains(errs, "tty1 run rustwake") {
-		t.Errorf("a game's name alone: wanted to be told how to start it, got %s", errs)
+	if _, _, errs := w.run("--frobnicate"); errs != "tty1 does not know \"--frobnicate\".\ntty1 help shows what it can do.\n" {
+		t.Errorf("a word that is no name: %q", errs)
+	}
+}
+
+// A game starts by its name alone, as by tty1 run, and either brings a game that is not home yet
+// home first, then starts it, in the one command. One that is home is started with nothing
+// asked of the network, and as it is: starting is not updating.
+func TestAGameStartsByItsNameAndComesHomeOnTheWay(t *testing.T) {
+	for _, command := range [][]string{{"rustwake"}, {"run", "rustwake"}} {
+		w := newWorld(t)
+		w.publish("rustwake", "v0.1.0", rel{})
+		args := append(slices.Clone(command), "--fast", "two words")
+		if status, out, errs := w.run(args...); status != 0 || out != "Bringing rustwake home...\nrustwake v0.1.0 --fast two words\n" || errs != "" {
+			t.Errorf("%v on an empty shelf = %d %q %q, want it brought home and started", args, status, out, errs)
+		}
+		if v, _ := w.app.Shelf.Version("rustwake"); v != "v0.1.0" {
+			t.Errorf("%v: rustwake at %q on the shelf, want v0.1.0", command, v)
+		}
+		w.clean()
+
+		w.publish("rustwake", "v0.2.0", rel{})
+		asked := 0
+		srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked++ }))
+		w.app.Net.Site, w.app.Net.Releases = srv.URL, srv.URL
+		if status, out, errs := w.run(command...); status != 0 || out != "rustwake v0.1.0 \n" || errs != "" || asked != 0 {
+			t.Errorf("%v once home = %d %q %q with %d requests, want v0.1.0 started and nothing asked", command, status, out, errs, asked)
+		}
+		srv.Close()
+	}
+
+	// A game of a program's brings the program, opened at the game; the lines name the game.
+	w := newWorld(t)
+	w.files["/etc/games.json"] = []byte(withPutt)
+	merryround(t, w, "v0.1.0")
+	if status, out, errs := w.run("putt", "-mute"); status != 0 || out != "Bringing putt home...\nmerryround v0.1.0 -mute putt\n" || errs != "" {
+		t.Errorf("putt on an empty shelf = %d %q %q", status, out, errs)
+	}
+
+	// What stops an install stops the start, and says why.
+	w = newWorld(t)
+	if status, out, errs := w.run("breakshot"); status != 1 || out != "" || errs != "breakshot has no release yet, so there is nothing to bring home.\n" {
+		t.Errorf("breakshot with no release = %d %q %q", status, out, errs)
+	}
+}
+
+// A word that names no game brings nothing home: tty1 NAME takes it for a command line it does not
+// understand, and tty1 run for an error. With no list, nothing not home is brought home at all.
+func TestAWordThatNamesNoGameBringsNothingHome(t *testing.T) {
+	w := newWorld(t)
+	w.publish("rustwake", "v0.1.0", rel{})
+	// putt's row leads to a program the list does not give, so the list names no putt. A game
+	// named as a command is listed too: the command is what runs.
+	w.files["/etc/games.json"] = []byte(`{"schema": 1, "games": [{"name": "rustwake"}, {"name": "whoami"}], "rows": [{"name": "putt", "program": "elsewhere"}]}`)
+	asked := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked++ }))
+	defer srv.Close()
+	w.app.Net.Releases = srv.URL
+	for _, tt := range []struct {
+		args   []string
+		status int
+		errs   string
+	}{
+		{[]string{"lss"}, 2, "tty1 does not know \"lss\".\ntty1 help shows what it can do.\n"},
+		{[]string{"putt"}, 2, "tty1 does not know \"putt\".\ntty1 help shows what it can do.\n"},
+		{[]string{"arcade"}, 2, "tty1 does not know \"arcade\".\ntty1 help shows what it can do.\n"},
+		{[]string{"tty1"}, 2, "tty1 does not know \"tty1\".\ntty1 help shows what it can do.\n"},
+		{[]string{"run", "lss"}, 1, "\"lss\" is not the name of a game. tty1 ls lists them.\n"},
+		{[]string{"run", "putt"}, 1, "\"putt\" is not the name of a game. tty1 ls lists them.\n"},
+		{[]string{"run", "arcade"}, 1, "arcade is not a game. tty1 update keeps tty1 itself current.\n"},
+		{[]string{"whoami"}, 1, "No one is signed in. tty1 login signs you in.\n"},
+	} {
+		if status, out, errs := w.run(tt.args...); status != tt.status || out != "" || errs != tt.errs {
+			t.Errorf("%v = %d %q %q, want %d %q", tt.args, status, out, errs, tt.status, tt.errs)
+		}
+	}
+
+	delete(w.files, "/etc/games.json")
+	for _, args := range [][]string{{"rustwake"}, {"run", "rustwake"}} {
+		status, out, errs := w.run(args...)
+		if status != 1 || out != "" || !strings.HasPrefix(unfit(errs), "The list of games could not be read, so rustwake was not brought home: ") {
+			t.Errorf("%v with no list = %d %q %q, want it said plainly", args, status, out, errs)
+		}
+	}
+	if asked != 0 || len(w.app.Shelf.Installed()) != 0 {
+		t.Errorf("%d requests for releases and %v on the shelf, want none of either", asked, w.app.Shelf.Installed())
 	}
 }
