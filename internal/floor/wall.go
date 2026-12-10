@@ -27,6 +27,13 @@ const (
 	peekDark = 0.55 // how far a row a whole step away is mixed toward the glass
 )
 
+// at is the row where tile i's picture starts with the wall slid to row fr, and whether any of
+// its box is in the window.
+func (l lay) at(i int, fr float64) (int, bool) {
+	y := l.mid + int(math.Round((float64(i/l.cols)-fr)*float64(l.pitch)))
+	return y, y+l.boxH-1 >= l.top && y-1 < l.bot
+}
+
 // autoCols is the columns for a width: 1, 2 from 180, 3 from 260.
 func autoCols(w int) int {
 	switch {
@@ -180,8 +187,8 @@ func (f *Floor) drawWall(fb *engine.FrameBuffer) {
 	for i := range f.tiles {
 		g := &f.tiles[i]
 		row := i / l.cols
-		y := l.mid + int(math.Round((float64(row)-fr)*float64(l.pitch)))
-		if y+l.boxH-1 < l.top || y-1 >= l.bot {
+		y, in := l.at(i, fr)
+		if !in {
 			continue // nothing of it in the window
 		}
 		f.drawn = append(f.drawn, i)

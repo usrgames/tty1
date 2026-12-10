@@ -12,13 +12,13 @@ import (
 	"usr.games/tty1/internal/fetch"
 )
 
-// maxPixels is the most pixels a still may have: the site's are 1320 by 672.
-const maxPixels = 2048 * 1024
+// A still is at most the size of the site's: 1320 by 672.
+const maxWidth, maxHeight = 1320, 672
 
 var errNotAStill = errors.New("not a still the floor can show")
 
 // decode reads a game's still, which the site sends and tty1 does not trust: a PNG of no more
-// than fetch.MaxPicture bytes, whose size is read from its header and held to maxPixels before
+// than fetch.MaxPicture bytes, whose size is read from its header and held to the site's before
 // any of it is decoded.
 func decode(data []byte) (*bitmap.Bitmap, error) {
 	if len(data) > fetch.MaxPicture {
@@ -28,7 +28,7 @@ func decode(data []byte) (*bitmap.Bitmap, error) {
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Width < 1 || cfg.Height < 1 || int64(cfg.Width)*int64(cfg.Height) > maxPixels {
+	if cfg.Width < 1 || cfg.Height < 1 || cfg.Width > maxWidth || cfg.Height > maxHeight {
 		return nil, errNotAStill
 	}
 	img, err := png.Decode(bytes.NewReader(data))

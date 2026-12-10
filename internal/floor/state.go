@@ -122,14 +122,14 @@ func kept(dir, name string) (*bitmap.Bitmap, bool) {
 	return pic, err == nil
 }
 
-// decodeAndKeep reads data as a still and, if it is one, keeps it for the game name.
-func decodeAndKeep(dir, name string, data []byte) (*bitmap.Bitmap, error) {
+// decodeAndKeep reads data as a still and, if it is one, keeps it for the game name. What it
+// decoded is not held: the floor reads a picture again when it shows.
+func decodeAndKeep(dir, name string, data []byte) error {
 	if !fetch.Name(name) {
-		return nil, errNotAStill
+		return errNotAStill
 	}
-	pic, err := decode(data)
-	if err != nil {
-		return nil, err
+	if _, err := decode(data); err != nil {
+		return err
 	}
-	return pic, keep(pictures(dir), name+".png", data)
+	return keep(pictures(dir), name+".png", data)
 }

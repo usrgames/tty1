@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/gif"
 	"image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -43,6 +45,9 @@ func TestOnlyAStillOfASaneSizeIsDecoded(t *testing.T) {
 	if pic, err := decode(still(t, 132, 68)); err != nil || pic.Width() != 132 || pic.Height() != 68 {
 		t.Fatalf("a still of 132 by 68: got %v", err)
 	}
+	if _, err := decode(still(t, 1320, 672)); err != nil {
+		t.Fatalf("a still of the site's 1320 by 672: got %v", err)
+	}
 	var gifs bytes.Buffer
 	gif.Encode(&gifs, image.NewPaletted(image.Rect(0, 0, 8, 8), color.Palette{color.Black}), nil)
 	heavy := append(still(t, 8, 8), make([]byte, fetch.MaxPicture)...)
@@ -50,7 +55,8 @@ func TestOnlyAStillOfASaneSizeIsDecoded(t *testing.T) {
 		"nothing":                      nil,
 		"words":                        []byte("<html>not a picture</html>"),
 		"a GIF":                        gifs.Bytes(),
-		"more pixels than a still has": still(t, 2049, 1025),
+		"wider than a still":           still(t, 1321, 8),
+		"taller than a still":          still(t, 8, 673),
 		"more bytes than a still has":  heavy,
 		"a PNG cut short":              still(t, 132, 68)[:200],
 	} {
@@ -561,7 +567,7 @@ func TestPicturesAreFetchedForListedGamesAndKept(t *testing.T) {
 	}
 	h.list = append(three(), Row{Name: "gone", Ready: true})
 	tr := open(t, h, dir, 80, 24, True)
-	tr.until("the pictures", func(string) bool { return tr.f.tiles[0].pic != nil && h.count("picture rustwake") == 1 })
+	tr.until("the pictures", func(string) bool { return tr.f.tiles[tr.f.sel].pic != nil && h.count("picture rustwake") == 1 })
 	if h.count("picture gone") != 0 {
 		t.Errorf("asked for the picture of a game the list does not give: %v", h.asked)
 	}
@@ -574,11 +580,14 @@ func TestPicturesAreFetchedForListedGamesAndKept(t *testing.T) {
 	h.asked = nil
 	h.mu.Unlock()
 	tr = open(t, h, dir, 80, 24, True)
+	if tr.frame(); tr.f.tiles[0].pic == nil || tr.f.tiles[0].picAt != -1 {
+		t.Error("wanted the floor to open on rustwake's kept picture, there from the first frame")
+	}
 	tr.listed(4)
 	if h.count("picture breakshot")+h.count("picture rustwake") != 0 {
 		t.Errorf("asked again for pictures kept: %v", h.asked)
 	}
-	if tr.f.tiles[0].pic == nil {
+	if tr.f.tiles[tr.f.sel].pic == nil {
 		t.Error("the kept picture was not shown")
 	}
 
@@ -640,5 +649,58 @@ func TestTheVoicesFollowTheColourMode(t *testing.T) {
 	}
 	if ColoursOf("1", "truecolor") != None || ColoursOf("", "24bit") != True || ColoursOf("", "") != Palette256 {
 		t.Error("the colour mode is not the environment's")
+	}
+}
+
+// The floor holds in memory the pictures of the tiles the last frame drew and no others, however
+// many games the list gives: one drawn is read again from what is kept, and those kept stay.
+func TestOnlyThePicturesDrawnAreHeld(t *testing.T) {
+	h := &house{pictures: map[string][]byte{}}
+	for i := range 40 {
+		name := fmt.Sprintf("game%d", i)
+		h.list = append(h.list, Row{Name: name, Version: "v1.0.0", Listed: true})
+		h.pictures[name] = still(t, 132, 68)
+	}
+	dir := t.TempDir()
+	tr := open(t, h, dir, 120, 40, True)
+	tr.listed(40)
+	tr.until("every picture kept", func(string) bool { return h.count("picture") == 40 && len(load(dir).Pictures) == 40 })
+	most, seen := 0, map[string]bool{}
+	// step presses k and runs frames until the wall has slid, holding the floor to its bound.
+	step := func(k engine.Key) {
+		tr.kb.Press(k)
+		for range 15 {
+			drew := slices.Clone(tr.f.drawn)
+			tr.f.Update(1.0/60, tr.kb.Input())
+			tr.kb.EndFrame()
+			tr.kb.Release(k)
+			held := 0
+			for i, g := range tr.f.tiles {
+				if g.pic == nil {
+					continue
+				}
+				held++
+				seen[g.Name] = true
+				if !slices.Contains(drew, i) {
+					t.Fatalf("%s's picture is held, and the last frame drew %v", g.Name, drew)
+				}
+			}
+			most = max(most, held)
+			tr.fb.Clear()
+			tr.f.Draw(tr.fb)
+			time.Sleep(time.Millisecond) // for the reads off the frames
+		}
+	}
+	for range 39 {
+		step(engine.KeyDown)
+	}
+	for range 39 {
+		step(engine.KeyUp)
+	}
+	if len(seen) != 40 || most > 3 {
+		t.Errorf("wanted every picture shown and no more than 3 held at once, got %d shown and %d held", len(seen), most)
+	}
+	if h.count("picture") != 40 {
+		t.Errorf("wanted each picture fetched once, kept and read again, got %d fetches", h.count("picture"))
 	}
 }

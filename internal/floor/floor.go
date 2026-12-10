@@ -136,13 +136,16 @@ type Floor struct {
 	answers chan func()
 	calls   chan struct{}
 	drawn   []int // the tiles the last frame drew
+	opened  bool  // a frame has been drawn
 	g       geo
 }
 
 type tile struct {
 	Row
-	pic         *bitmap.Bitmap
-	picAt       float64 // when its picture arrived; -1 if it was there from the start
+	pic         *bitmap.Bitmap // held only while the tile is drawn
+	picAt       float64        // when its picture arrived; -1 if it was there from the start
+	read        bool           // its kept picture has been asked for since it was last dropped
+	had         bool           // a picture of it has been shown, so one read again does not warm in
 	best, yours string
 	stamps      string
 	dayAt       float64 // when today's board arrived; -1 for none
@@ -172,7 +175,7 @@ func New(t Tty1, c Config) *Floor {
 	f.answers = make(chan func(), 64)
 	f.calls = make(chan struct{}, atOnce)
 	f.lighten()
-	f.setRows(t.Home(), load(c.Dir), true)
+	f.setRows(t.Home(), load(c.Dir))
 	f.handle, f.signedIn = t.Player()
 	f.call(func(ctx context.Context) func() {
 		rows, err := t.Listed(ctx)
@@ -244,9 +247,8 @@ func (f *Floor) lighten() {
 }
 
 // setRows shows rows, keeping the game faced and what is known of each game already shown. A
-// game new to the floor has its picture as it was kept, read before the first frame and after
-// it off the frames, and a listed game one fetched where the kept one is of another release.
-func (f *Floor) setRows(rows []Row, s state, first bool) {
+// listed game whose kept picture is of another release, or which has none, has one fetched.
+func (f *Floor) setRows(rows []Row, s state) {
 	faced := ""
 	if f.sel < len(f.tiles) {
 		faced = f.tiles[f.sel].Name
@@ -260,9 +262,6 @@ func (f *Floor) setRows(rows []Row, s state, first bool) {
 		t, ok := had[r.Name]
 		if !ok {
 			t = tile{picAt: -1, dayAt: -1}
-			if first {
-				t.pic, _ = kept(f.dir, r.Name)
-			}
 		}
 		t.Row = r
 		if r.Name == faced {
@@ -271,45 +270,84 @@ func (f *Floor) setRows(rows []Row, s state, first bool) {
 		f.tiles = append(f.tiles, t)
 	}
 	for _, t := range f.tiles {
-		v, ok := s.Pictures[t.Name]
-		stale := t.Listed && !(ok && v == t.Version)
-		if t.pic != nil && !stale {
+		if v, ok := s.Pictures[t.Name]; !t.Listed || ok && v == t.Version {
 			continue
 		}
-		name, version, listed, have := t.Name, t.Version, t.Listed, t.pic != nil
+		name, version := t.Name, t.Version
 		f.call(func(ctx context.Context) func() {
-			var pic *bitmap.Bitmap
-			if !stale {
-				pic, _ = kept(f.dir, name)
-			}
-			fresh := false
-			if pic == nil && listed {
-				if data, err := f.tty1.Picture(ctx, name); err == nil {
-					pic, _ = decodeAndKeep(f.dir, name, data)
-					fresh = pic != nil
-				}
-			}
-			if pic == nil && !have {
-				pic, _ = kept(f.dir, name) // of another release, and better than none
-			}
-			if pic == nil {
+			data, err := f.tty1.Picture(ctx, name)
+			if err != nil || decodeAndKeep(f.dir, name, data) != nil {
 				return func() {}
 			}
-			pic.Halved(1) // made here, not in the frame that first draws it
-			return func() { f.arrived(name, version, pic, fresh) }
+			return func() { f.arrived(name, version) }
 		})
 	}
 }
 
-// arrived puts a game's picture up, and notes which release a fetched one came with.
-func (f *Floor) arrived(name, version string, pic *bitmap.Bitmap, fresh bool) {
-	for i := range f.tiles {
-		if f.tiles[i].Name == name {
-			f.tiles[i].pic, f.tiles[i].picAt = pic, f.t
+// see holds in memory the pictures of the tiles the last frame drew and no others: one drawn is
+// read from what is kept, off the frames, and one not drawn is dropped. Before the first frame
+// the pictures it will draw are read at once, so that the floor opens with them.
+func (f *Floor) see() {
+	drawn := map[int]bool{}
+	if l := f.wall(); !l.words && !f.tooSmall() {
+		if f.opened {
+			for _, i := range f.drawn {
+				drawn[i] = true
+			}
+		} else {
+			fr := f.slideRow(l)
+			for i := range f.tiles {
+				_, drawn[i] = l.at(i, fr)
+			}
 		}
 	}
-	if !fresh {
-		return
+	for i := range f.tiles {
+		t := &f.tiles[i]
+		switch {
+		case !drawn[i]:
+			if t.pic != nil {
+				t.pic, t.read = nil, false
+			}
+		case !t.read && !f.opened:
+			t.read, t.had = true, true
+			if t.pic, _ = kept(f.dir, t.Name); t.pic != nil {
+				t.pic.Halved(1)
+			}
+		case !t.read:
+			t.read = true
+			name := t.Name
+			f.call(func(context.Context) func() {
+				pic, _ := kept(f.dir, name)
+				if pic != nil {
+					pic.Halved(1) // made here, not in the frame that first draws it
+				}
+				return func() { f.shown(name, pic) }
+			})
+		}
+	}
+}
+
+// shown puts up a game's picture read from what is kept, warming in the first time it shows.
+func (f *Floor) shown(name string, pic *bitmap.Bitmap) {
+	for i := range f.tiles {
+		if t := &f.tiles[i]; t.Name == name && t.read {
+			t.pic = pic
+			if pic != nil && !t.had {
+				t.picAt, t.had = f.t, true
+			}
+		}
+	}
+}
+
+// arrived notes which release a game's fetched picture came with, and has it read if it shows.
+func (f *Floor) arrived(name, version string) {
+	for i := range f.tiles {
+		if t := &f.tiles[i]; t.Name == name {
+			t.read = false
+			if slices.Contains(f.drawn, i) {
+				t.had = false // a new release's still warms in where it is seen
+			}
+		}
 	}
 	s := load(f.dir)
 	if s.Pictures == nil {
@@ -327,7 +365,7 @@ func (f *Floor) listed(rows []Row, err error) {
 		return
 	}
 	s := load(f.dir)
-	f.setRows(rows, s, false)
+	f.setRows(rows, s)
 	var fresh []string
 	for _, r := range rows {
 		if r.Listed && !slices.Contains(s.Shown, r.Name) {
@@ -454,6 +492,7 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 			f.tiles[i].asked, f.tiles[i].best, f.tiles[i].yours = false, "", ""
 		}
 	}
+	f.see()
 	if f.signedIn {
 		for _, i := range f.drawn {
 			if i < len(f.tiles) && !f.tiles[i].asked {
@@ -588,7 +627,7 @@ func (f *Floor) moveTo(i int) {
 // Draw draws the floor, or under its least size the line that asks for a larger window.
 func (f *Floor) Draw(fb *engine.FrameBuffer) {
 	fb.FillRect(0, 0, fb.Width(), fb.Height(), cell(glass))
-	f.g = geo{}
+	f.g, f.opened = geo{}, true
 	if f.tooSmall() {
 		f.drawn = f.drawn[:0]
 		lines := wrap(tooSmallLine, f.w-2)
