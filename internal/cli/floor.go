@@ -23,7 +23,7 @@ import (
 
 // leave is what a game turns off as it ends: its colours, the keyboard protocol it pushed, focus,
 // mouse and paste reports, the hidden cursor, wrapping and its screen. tty1 sends it after a game
-// a signal ended, which had no chance to.
+// a signal ended, which had no chance to, and after one that ended badly, which may not have.
 const leave = "\x1b[0m\x1b[<u\x1b[?1004l\x1b[?1016l\x1b[?1006l\x1b[?1003l\x1b[?2004l\x1b[?25h\x1b[?7h\x1b[?1049l"
 
 // tty1 holds the glass across a game's start. A synchronized update begins before each Run and
@@ -36,12 +36,12 @@ const (
 	letGo     = "\x1b[?7h\x1b[?25h\x1b[?1049l"
 )
 
-// letGoAfterWords lets go after a game that ended badly, with the cursor where its words left it.
-// Entering the alternate screen first saves the cursor where the game left it, if the game had let
-// go, so the let-go's restore puts it back there; if it had not, the entry does nothing or saves on
-// the alternate screen, and the hold's saved cursor comes back. The synchronized update hides the
-// blank alternate screen between the two.
-const letGoAfterWords = syncBegin + "\x1b[?1049h" + letGo + syncEnd
+// leaveAfterWords is leave after a game that ended badly or by a signal, with the cursor where its
+// words left it. Entering the alternate screen first saves the cursor where the game left it, if
+// the game had let go, so leave's restore puts it back there; if it had not, the entry does nothing
+// or saves on the alternate screen, and the hold's saved cursor comes back. The synchronized update
+// hides the blank alternate screen between the two, and ends any update the game left on.
+const leaveAfterWords = syncBegin + "\x1b[?1049h" + leave + syncEnd
 
 // slowAnswer is how long the terminal may take to answer the Probe before the floor opens in the
 // still form: the link to it is slow, and a reveal of scattered cells would come in late.
@@ -128,7 +128,7 @@ func (a *App) probe() (t engine.Terminal, slow, ok bool, end syscall.Signal) {
 		return engine.Terminal{}, false, false, 0
 	}
 	caught := make(chan os.Signal, 1)
-	signal.Notify(caught, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(caught, ending(os.Interrupt, syscall.SIGTERM)...)
 	defer signal.Stop(caught)
 	asked := time.Now()
 	t, err := a.Probe()
@@ -139,6 +139,15 @@ func (a *App) probe() (t engine.Terminal, slow, ok bool, end syscall.Signal) {
 	default:
 		return t, slow, err == nil, 0
 	}
+}
+
+// ending is the signals given, and SIGHUP unless tty1 was started with it ignored, as under
+// nohup: caught, it would no longer be ignored by tty1, nor by the game it starts.
+func ending(sigs ...os.Signal) []os.Signal {
+	if !signal.Ignored(syscall.SIGHUP) {
+		sigs = append(sigs, syscall.SIGHUP)
+	}
+	return sigs
 }
 
 // isTerminal says whether r is a terminal.
@@ -161,7 +170,7 @@ type held struct {
 // from before the terminal is made raw.
 func (a *App) hold(out io.Writer, fd int, saved *term.State, still []byte) *held {
 	h := &held{fd: fd, saved: saved, sig: make(chan os.Signal, 4)}
-	signal.Notify(h.sig, os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
+	signal.Notify(h.sig, ending(os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM)...)
 	_, _ = term.MakeRaw(fd) // no terminal, nothing to hold raw
 	io.WriteString(out, holdGlass+string(still)+syncEnd)
 	return h
@@ -245,17 +254,13 @@ func (a *App) onCard(ctx context.Context, t engine.Terminal, slow bool, name, pr
 	}
 	h := a.hold(a.Out, fd, saved, card.Still())
 	end, status, err := a.childOf(ctx, name, program, nil, &g, false, h)
-	// A game that could not start may not have let go of the screen tty1 held for it, nor one
-	// that ended badly. One that ended badly may have let go and said why: a plain let-go would
-	// put the cursor back where the hold was, and the shell's prompt over those words. One that
-	// ended well let go itself, and a let-go could move the cursor.
+	// A game that could not start never had the screen tty1 held for it; childOf has let go after
+	// one that ended badly or by a signal. One that ended well let go itself, and a let-go could
+	// move the cursor.
 	// shortcut: a game that ends well without having taken the screen leaves it held, and none
 	// is known; if one is, tty1 lets go after every game and the cursor may move.
-	switch {
-	case err != nil:
+	if err != nil {
 		io.WriteString(a.Out, letGo)
-	case status > 0:
-		io.WriteString(a.Out, letGoAfterWords)
 	}
 	h.release()
 	// A signal passed on to the game is the game's to answer: tty1 ends as the game does.
@@ -291,9 +296,9 @@ func (a *App) child(ctx context.Context, game string, g *grant, h *held) (syscal
 // was started from the floor if it was. A SIGINT, SIGQUIT, SIGTERM or SIGHUP that came while the
 // screen was held starts no game: it is returned with errHeld. A SIGTERM or SIGHUP tty1 is sent
 // once the game runs is passed on to it and returned once it has ended. It returns the game's exit
-// status, minus the signal's number for a game a signal ended, after which tty1 turns off what it
-// left on; its error says why the game could not start. It stops catching the signals before it
-// returns.
+// status, minus the signal's number for a game a signal ended; after either, tty1 turns off what
+// the game left on. Its error says why the game could not start. It stops catching the signals
+// before it returns.
 func (a *App) childOf(ctx context.Context, game, program string, args []string, g *grant, fromFloor bool, h *held) (syscall.Signal, int, error) {
 	var told syscall.Signal
 	started := false
@@ -333,8 +338,11 @@ func (a *App) childOf(ctx context.Context, game, program string, args []string, 
 	if started {
 		<-watched
 	}
-	if status < 0 {
-		io.WriteString(a.Out, leave+syncEnd) // a signal ended it before it could, maybe inside a frame
+	// A game that ended badly may not have let go, nor one a signal ended, maybe inside a frame.
+	// Either may have let go and said why: a plain leave would put the cursor back where the hold
+	// was, and the shell's prompt over those words.
+	if status != 0 {
+		io.WriteString(a.Out, leaveAfterWords)
 	}
 	return told, status, err
 }
