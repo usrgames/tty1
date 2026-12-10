@@ -794,22 +794,27 @@ func sayCentred(fb *engine.FrameBuffer, y int, text string, fg engine.Color) {
 	say(fb, (fb.Width()-engine.TextWidth(text))/2, y, text, fg)
 }
 
-// wrap breaks text into lines of at most w cells, at spaces. Text that fits is left as it is.
+// wrap breaks text into lines of at most w cells, at its own line breaks and then at spaces. A
+// line that fits is left as it is.
 func wrap(text string, w int) []string {
-	if engine.TextWidth(text) <= w {
-		return []string{text}
-	}
 	var lines []string
-	line := ""
-	for _, word := range strings.Fields(text) {
-		if line != "" && engine.TextWidth(line)+1+engine.TextWidth(word) > w {
-			lines = append(lines, line)
-			line = ""
+	for _, para := range strings.Split(text, "\n") {
+		if engine.TextWidth(para) <= w {
+			lines = append(lines, para)
+			continue
 		}
-		if line != "" {
-			line += " "
+		line := ""
+		for _, word := range strings.Fields(para) {
+			if line != "" && engine.TextWidth(line)+1+engine.TextWidth(word) > w {
+				lines = append(lines, line)
+				line = ""
+			}
+			if line != "" {
+				line += " "
+			}
+			line += word
 		}
-		line += word
+		lines = append(lines, line)
 	}
-	return append(lines, line)
+	return lines
 }

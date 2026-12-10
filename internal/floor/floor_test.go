@@ -580,7 +580,7 @@ func TestPicturesAreFetchedForListedGamesAndKept(t *testing.T) {
 	h.asked = nil
 	h.mu.Unlock()
 	tr = open(t, h, dir, 80, 24, True)
-	if tr.frame(); tr.f.tiles[0].pic == nil || tr.f.tiles[0].picAt != -1 {
+	if tr.frame(); tr.f.tiles[tr.f.sel].pic == nil || tr.f.tiles[tr.f.sel].picAt != -1 {
 		t.Error("wanted the floor to open on rustwake's kept picture, there from the first frame")
 	}
 	tr.listed(4)
@@ -702,5 +702,20 @@ func TestOnlyThePicturesDrawnAreHeld(t *testing.T) {
 	}
 	if h.count("picture") != 40 {
 		t.Errorf("wanted each picture fetched once, kept and read again, got %d fetches", h.count("picture"))
+	}
+}
+
+// What went wrong keeps the lines tty1 broke it into, though it would fit on one.
+func TestWhatGoesWrongKeepsItsLines(t *testing.T) {
+	tr := open(t, &house{list: three()}, t.TempDir(), 120, 40, True)
+	tr.listed(3)
+	tr.f.Back("putt", errors.New("putt could not be started.\nIt said why."))
+	screen := tr.until("the line", shows("It said why."))
+	lines := strings.Split(screen, "\n")
+	if !slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) == "putt could not be started." }) {
+		t.Errorf("wanted the two lines as they were broken, got\n%s", screen)
+	}
+	if got := wrap("one two\nthree", 5); !slices.Equal(got, []string{"one", "two", "three"}) {
+		t.Errorf("wrap at 5: got %q", got)
 	}
 }
