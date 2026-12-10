@@ -90,6 +90,11 @@ func TestEveryLineFits(t *testing.T) {
 			}
 		}
 	}
+	// The misuse for a name with no list is one line, for the longest name.
+	w.app.Net.Site, w.app.Net.Releases = "http://127.0.0.1:9", "http://127.0.0.1:9"
+	if status, _, errs := w.run(strings.Repeat("g", 16)); status != 2 || strings.Count(errs, "\n") != 2 {
+		t.Errorf("a 16-letter name with no list = %d %q, want two lines: the misuse and the pointer to the help", status, errs)
+	}
 	measured := 0
 	lines(t, func(where string, fn string, call *ast.CallExpr, render func(ast.Expr) string) {
 		var said string

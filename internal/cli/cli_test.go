@@ -637,12 +637,12 @@ func TestAWordThatNamesNoGameBringsNothingHome(t *testing.T) {
 		status int
 		errs   string
 	}{
-		{[]string{"lss"}, 2, "tty1 does not know \"lss\", and could not read the list of games to look for it. tty1 help shows what it can do. "},
-		{[]string{"rustwake", "--fast"}, 2, "tty1 does not know \"rustwake\", and could not read the list of games to look for it. tty1 help shows what it can do. "},
+		{[]string{"lss"}, 2, "tty1 does not know \"lss\": the list of games could not be read.\ntty1 help shows what it can do.\n"},
+		{[]string{"rustwake", "--fast"}, 2, "tty1 does not know \"rustwake\": the list of games could not be read.\ntty1 help shows what it can do.\n"},
 		{[]string{"run", "rustwake"}, 1, "The list of games could not be read, so rustwake was not brought home: 127.0.0.1:9 could not be reached: "},
 	} {
 		status, out, errs := w.run(tt.args...)
-		if status != tt.status || out != "" || !strings.HasPrefix(unfit(errs), tt.errs) || tt.status == 2 && unfit(errs) != tt.errs {
+		if status != tt.status || out != "" || tt.status == 2 && errs != tt.errs || tt.status == 1 && !strings.HasPrefix(unfit(errs), tt.errs) {
 			t.Errorf("%v with no network = %d %q %q, want %d %q", tt.args, status, out, errs, tt.status, tt.errs)
 		}
 	}
