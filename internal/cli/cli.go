@@ -512,14 +512,23 @@ func (a *App) state(ctx context.Context, name string) string {
 // install brings a game's newest release home. With mustHave it is an update: a game that is
 // not installed is not brought home by being asked to be kept current.
 func (a *App) install(ctx context.Context, name string, mustHave bool) error {
+	if err := refused(name); err != nil {
+		return err // before the list is asked for
+	}
+	games, all, unlisted := a.games(ctx)
+	return a.bring(ctx, name, mustHave, a.Out, games, all, unlisted)
+}
+
+// refused says why a name can be no game's: one that cannot be a program's, or one of the studio's
+// own programs, which install another way.
+func refused(name string) error {
 	switch {
 	case !fetch.Name(name):
 		return fmt.Errorf("%q is not the name of a game. tty1 ls lists them.", name)
 	case reserved[name]:
 		return fmt.Errorf("%s is not a game. tty1 update keeps tty1 itself current.", name)
 	}
-	games, all, unlisted := a.games(ctx)
-	return a.bring(ctx, name, mustHave, a.Out, games, all, unlisted)
+	return nil
 }
 
 // games reads the site's list of games, waiting no longer than a list may take.
@@ -534,6 +543,9 @@ func (a *App) games(ctx context.Context) ([]fetch.Game, []fetch.Row, error) {
 // kept beside it. Every line names the game asked for, never the program that holds it. What came
 // of it is told to said; that a download starts is told to the player always, since it may be long.
 func (a *App) bring(ctx context.Context, name string, mustHave bool, said io.Writer, games []fetch.Game, all []fetch.Row, unlisted error) error {
+	if err := refused(name); err != nil {
+		return err
+	}
 	rows, _ := usable(games, all)
 	// The list says which program holds a game; with no list, the rows on the shelf say.
 	program := name
@@ -794,11 +806,8 @@ type noList struct{ error }
 // Only a game the site's list names is brought home, so a word nothing names downloads nothing;
 // with no list, nothing is brought home.
 func (a *App) ready(ctx context.Context, name string) (string, error) {
-	switch {
-	case !fetch.Name(name):
-		return "", notAGame{fmt.Errorf("%q is not the name of a game. tty1 ls lists them.", name)}
-	case reserved[name]:
-		return "", notAGame{fmt.Errorf("%s is not a game. tty1 update keeps tty1 itself current.", name)}
+	if err := refused(name); err != nil {
+		return "", notAGame{err}
 	}
 	if program, ok := a.home(name); ok {
 		return program, nil
