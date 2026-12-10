@@ -138,13 +138,15 @@ func ask[T any](f *Floor, a *answer[T], q func(context.Context) (T, error), then
 		v, err := q(ctx)
 		return func() {
 			a.asking = false
+			gen := f.gen
 			switch {
 			case errors.Is(err, arcade.ErrNoCall):
 				a.none, a.failed = true, false
 				return
 			case !f.answered(err):
-				// Only a session that ended or a stop is no failure: the first makes a guest's floor.
-				a.failed = f.signedIn && !errors.Is(err, context.Canceled)
+				// Only a session that ended or changed, which makes a new floor, or a stop is no
+				// failure.
+				a.failed = gen == f.gen && f.signedIn && !errors.Is(err, context.Canceled)
 				return
 			}
 			old := a.v
@@ -248,6 +250,12 @@ func (f *Floor) askCard() {
 	}
 	had := f.card.ok
 	ask(f, &f.card, f.tty1.Card, func(old, c arcade.Card) {
+		// A card of another length keeps the switch for one who was on it, and no one else.
+		if had && len(old.Boxes) > 0 && f.cardSel == len(old.Boxes) {
+			f.cardSel = len(c.Boxes)
+		} else {
+			f.cardSel = min(f.cardSel, max(0, len(c.Boxes)-1))
+		}
 		if !had {
 			return
 		}
@@ -883,7 +891,7 @@ func (f *Floor) keyCard(k engine.Key, press bool) {
 // changeAnswered takes what a change came to that was not done: false if the session ended, which
 // makes the floor a guest's.
 func (f *Floor) changeAnswered(err error) bool {
-	if arcade.Kind(err) == "session" {
+	if arcade.Kind(err) == "session" || errors.Is(err, ErrSeat) {
 		f.answered(err)
 		return false
 	}
@@ -1182,8 +1190,13 @@ func (f *Floor) redeem(p prize) {
 			case err == nil:
 				f.prizeAt = f.t
 				f.counter.v.Tickets = left
-				f.use(seat, p.kind, p.name, words.Redeemed(p.kind, p.name, left))
+				redeemed := words.Redeemed(p.kind, p.name, left)
+				f.tell(redeemed) // said now, whatever putting it in use comes to
+				f.use(seat, p.kind, p.name, redeemed)
 			case !f.changeAnswered(err):
+				if errors.Is(err, ErrSeat) {
+					f.said = strings.TrimSpace(words.NotRedeemed + " " + f.said)
+				}
 			case arcade.Kind(err) == "yours":
 				f.tell(words.Owned(p.kind, p.name))
 			case arcade.Kind(err) == "no-prize":
@@ -1403,6 +1416,9 @@ func (f *Floor) keyYou(k engine.Key, press bool) {
 		if !press || f.busy {
 			return
 		}
+		if !f.signedIn && f.reseat() && f.signedIn {
+			return // signed in from another terminal since the floor last looked
+		}
 		switch {
 		case !f.signedIn && f.refused != "":
 			f.said = f.refused
@@ -1411,7 +1427,7 @@ func (f *Floor) keyYou(k engine.Key, press bool) {
 			f.focus("email", f.email)
 		case !f.signedIn:
 			f.signFrom = pgYou
-			f.focus([]string{"email", "code", "handle"}[f.signStep], "")
+			f.focus(signSteps[f.signStep], "")
 		case rows[f.youSel] == "plan" && f.profile.ok:
 			f.focus("plan", f.profile.v.Plan)
 		case rows[f.youSel] == "signout":
@@ -1428,6 +1444,9 @@ func (f *Floor) signOut() {
 		said, err := f.tty1.Logout(ctx, seat)
 		return func() {
 			f.busy = false
+			if !f.changeAnswered(err) {
+				return // another session is kept now, and the floor is its player's or a guest's
+			}
 			if f.sit() || !f.signedIn {
 				f.forget()
 				f.youSel, f.signStep, f.email, f.code = 0, 0, "", ""
@@ -1466,10 +1485,14 @@ func (f *Floor) focus(which, text string) {
 	f.field, f.fieldFor, f.strip = tf, which, ""
 }
 
-// focusOnYou is a sign-in's answer giving the next step's field the keyboard, if the player is
-// still on You: one who left has the step moved on, and Enter there takes it up.
+// signSteps are the sign-in's fields, a step each.
+var signSteps = []string{"email", "code", "handle"}
+
+// focusOnYou is a sign-in's answer giving its field the keyboard, if the player is still on You
+// and the sign-in at the step that draws it: one who left, or started again, has the step moved
+// on, and Enter there takes it up.
 func (f *Floor) focusOnYou(which, text string) {
-	if f.page == pgYou {
+	if f.page == pgYou && signSteps[f.signStep] == which {
 		f.focus(which, text)
 	}
 }

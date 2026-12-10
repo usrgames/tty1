@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -850,3 +851,135 @@ func TestTheFloorNeverSignsInOverASessionKept(t *testing.T) {
 
 // arcadeSave keeps a session as tty1 login keeps it.
 func arcadeSave(w *world, s arcade.Session) error { return arcade.Save(w.app.Shelf.Session(), s) }
+
+// relog has another terminal sign ada out and bob in, under whatever has ada's session open, and
+// returns bob's session as it is kept.
+func relog(t *testing.T, w *world, f *fakeArcade) arcade.Session {
+	t.Helper()
+	var bob string
+	f.set(func() {
+		clear(f.tokens) // ada's tty1 logout
+		bob = f.secret()
+		f.tokens[bob], f.accounts["bob@example.com"] = "bob@example.com", "bob"
+	})
+	kept := arcade.Session{Relay: f.srv.URL, Handle: "bob", Token: bob}
+	if err := arcadeSave(w, kept); err != nil {
+		t.Fatal(err)
+	}
+	return kept
+}
+
+// Once another terminal has signed in as someone else, nothing the floor asks goes under the
+// session it read before, and the session kept now stays kept: a change, a reread and a sign-out.
+func TestAnotherTerminalsSessionIsNeitherSentUnderNorRemoved(t *testing.T) {
+	w, f := signedInAs(t, "ada")
+	ada, _ := w.session()
+	s := &asked{a: w.app}
+	seat := s.Player()
+	var mu sync.Mutex
+	var sent []string
+	f.set(func() {
+		f.around = func(rw http.ResponseWriter, r *http.Request, arcade http.HandlerFunc) {
+			mu.Lock()
+			sent = append(sent, r.Method+" "+r.URL.Path+" "+r.Header.Get("Authorization"))
+			mu.Unlock()
+			arcade(rw, r)
+		}
+	})
+	kept := relog(t, w, f)
+	ctx := context.Background()
+	for _, c := range []struct {
+		what string
+		call func() error
+	}{
+		{"a change", func() error { return s.SetPlan(ctx, seat.N, "hello") }},
+		{"a reread", func() error { _, err := s.Counter(ctx); return err }},
+		{"a sign-out", func() error { _, err := s.Logout(ctx, seat.N); return err }},
+	} {
+		err := c.call()
+		if got, ok := w.session(); !ok || got != kept || err == nil {
+			t.Errorf("%s: = %v, and the session kept is %+v, want bob's", c.what, err, got)
+			arcadeSave(w, kept)
+		}
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, call := range sent {
+		if strings.HasSuffix(call, "Bearer "+ada.Token) {
+			t.Errorf("wanted nothing sent under ada's session, got %s", call)
+		}
+	}
+}
+
+// A session another terminal keeps while a call is on its way stays kept, whatever the call comes
+// to: a change the arcade refuses as the session ended, the floor's sign-out and tty1 logout, which
+// says what it always says.
+func TestASessionKeptDuringACallIsNotRemoved(t *testing.T) {
+	for _, c := range []string{"a change", "the floor's sign-out", "tty1 logout"} {
+		w, f := signedInAs(t, "ada")
+		s := &asked{a: w.app}
+		seat := s.Player()
+		var kept arcade.Session
+		f.set(func() {
+			f.around = func(rw http.ResponseWriter, r *http.Request, next http.HandlerFunc) {
+				if r.Method != http.MethodGet && kept.Token == "" {
+					if c == "a change" {
+						kept = relog(t, w, f)
+					} else {
+						kept = arcade.Session{Relay: f.srv.URL, Handle: "bob", Token: strings.Repeat("b", 43)}
+						arcadeSave(w, kept)
+					}
+				}
+				next(rw, r)
+			}
+		})
+		ctx := context.Background()
+		var said string
+		var err error
+		switch c {
+		case "a change":
+			err = s.SetPlan(ctx, seat.N, "hello")
+			if arcade.Kind(err) != "session" {
+				t.Errorf("%s = %v, want the session ended", c, err)
+			}
+		case "the floor's sign-out":
+			said, err = s.Logout(ctx, seat.N)
+			if err != nil || said != "Signed out." {
+				t.Errorf("%s = %q, %v", c, said, err)
+			}
+		default:
+			if status, out, _ := w.run("logout"); status != 0 || out != "Signed out.\n" {
+				t.Errorf("%s = %d %q", c, status, out)
+			}
+		}
+		if got, ok := w.session(); !ok || got != kept {
+			t.Errorf("%s: the session kept is %+v, want bob's", c, got)
+		}
+	}
+}
+
+// The floor whose plan meets another terminal's session becomes that player's floor, says so, and
+// sends nothing under the session it had.
+func TestTheFloorBecomesAnotherTerminalsPlayers(t *testing.T) {
+	w, f := signedInAs(t, "ada")
+	onTheFloor(t, w)
+	wk := w.floor(120, 40)
+	wk.listed(w, 3)
+	wk.press('6')
+	wk.until("You", func(s string) bool { return strings.Contains(s, "Sign out") })
+	kept := relog(t, w, f)
+	f.set(func() { f.calls = nil })
+	wk.press(engine.KeyEnter)
+	wk.kb.Type("hello\n")
+	wk.until("bob's floor", func(s string) bool {
+		return strings.Contains(s, words.SignedIn("bob")) && strings.Contains(strings.Split(s, "\n")[1], "bob")
+	})
+	if got, _ := w.session(); got != kept {
+		t.Errorf("the session kept is %+v, want bob's", got)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if slices.Contains(f.calls, "PUT /v2/plan") {
+		t.Errorf("wanted no plan set, got %v", f.calls)
+	}
+}

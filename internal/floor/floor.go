@@ -123,6 +123,10 @@ type Tty1 interface {
 	Bring(ctx context.Context, game string, progress func(done, of int64)) error
 }
 
+// ErrSeat is a call not sent, since the session the floor read is no longer the one kept: nothing
+// goes under a token the session file no longer holds. The floor reads the seat again on it.
+var ErrSeat = errors.New("another session is kept here now, so nothing was sent")
+
 // Seat is who tty1 keeps signed in, as the floor reads it.
 type Seat struct {
 	Handle   string
@@ -284,6 +288,26 @@ func (f *Floor) Back(game string, err error) {
 			f.askScores(i)
 		}
 	}
+}
+
+// reseat reads who tty1 keeps signed in again, and if the session kept changed makes the floor
+// the new player's, or a guest's, as after a game. It says whether it changed.
+func (f *Floor) reseat() bool {
+	was := f.signedIn
+	if !f.sit() {
+		return false
+	}
+	f.forget()
+	switch {
+	case f.signedIn:
+		f.askPlayer()
+		f.said = words.SignedIn(f.handle)
+	case f.refused != "":
+		f.said = f.refused
+	case was:
+		f.said = endedLine
+	}
+	return true
 }
 
 // sit reads who tty1 keeps signed in again, and says whether the session kept changed.
@@ -536,9 +560,12 @@ func (f *Floor) answered(err error) bool {
 	if errors.Is(err, context.Canceled) || !f.signedIn {
 		return false
 	}
-	if arcade.Kind(err) == "session" {
-		f.signedIn, f.said = false, endedLine
-		f.forget()
+	if arcade.Kind(err) == "session" || errors.Is(err, ErrSeat) {
+		// Another terminal may have signed in or out since: the floor becomes whoever is kept now.
+		if !f.reseat() && arcade.Kind(err) == "session" {
+			f.signedIn, f.said = false, endedLine // a session file that could not be removed
+			f.forget()
+		}
 		return false
 	}
 	// An arcade from before a call answers it with none, and that is no failure.
@@ -647,12 +674,17 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 		case e.Key >= '1' && e.Key <= '6':
 			f.setPage(int(e.Key-'1'), false)
 			continue
-		case (e.Key == 's' || e.Key == 'S') && !f.signedIn && f.refused != "":
-			f.said = f.refused // as tty1 login refuses: the session kept here is not written over
-			continue
 		case (e.Key == 's' || e.Key == 'S') && !f.signedIn:
-			f.startSignIn()
-			return nil // the rest of this frame's keys are not the field's
+			f.reseat() // another terminal may have signed in, or out, since the floor last looked
+			switch {
+			case f.signedIn:
+			case f.refused != "":
+				f.said = f.refused // as tty1 login refuses: the session kept here is not written over
+			default:
+				f.startSignIn()
+				return nil // the rest of this frame's keys are not the field's
+			}
+			continue
 		}
 		if held {
 			continue

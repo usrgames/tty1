@@ -817,3 +817,175 @@ func TestSigningInIsOfferedToAGuestAlone(t *testing.T) {
 		t.Errorf("wanted Enter sign in first in a guest's foot on You, got %q", foot)
 	}
 }
+
+// Another terminal signing in, or out, under an open floor: the next call the floor makes is not
+// sent, and the floor becomes the new player's, or a guest's, saying which in words already said
+// elsewhere. A redeem not sent says nothing was redeemed.
+func TestAnotherTerminalsSessionMakesTheFloorAnew(t *testing.T) {
+	calls := map[string]func(tr *trip){
+		"plan": func(tr *trip) {
+			tr.to('6', "You", shows("Sign out"))
+			tr.press(engine.KeyEnter)
+			tr.typed("hello\n")
+		},
+		"reread": func(tr *trip) {
+			tr.f.t += reread // the counter
+			tr.frame()
+		},
+		"sign out": func(tr *trip) {
+			tr.to('6', "You", shows("Sign out"))
+			tr.press('j')
+			tr.press(engine.KeyEnter)
+		},
+		"redeem": func(tr *trip) {
+			tr.press('l')
+			tr.press(engine.KeyEnter)
+			tr.typed("yes\n")
+		},
+	}
+	for call, do := range calls {
+		for _, now := range []string{"bob", ""} {
+			h := aDay()
+			tr := open(t, h, t.TempDir(), 120, 40, True)
+			tr.listed(3)
+			tr.to('5', "the counter", shows("You have 120 tickets."))
+			gate := make(chan struct{}) // holds what the new floor asks, to look at it before
+			h.mu.Lock()
+			h.handle, h.gate = now, gate
+			h.mu.Unlock()
+			do(tr)
+			want := endedLine
+			if now != "" {
+				want = words.SignedIn(now)
+			}
+			if call == "redeem" {
+				want = words.NotRedeemed + " " + want
+			}
+			tr.until(call+": "+want, func(string) bool { return tr.f.said == want })
+			if tr.f.signedIn != (now != "") || tr.f.handle != now {
+				t.Errorf("%s, %q kept: wanted the floor %q's, got %q signed in %v", call, now, now, tr.f.handle, tr.f.signedIn)
+			}
+			if n := h.count("unsent"); n == 0 || h.count("plan")+h.count("logout")+h.count("redeem") != 0 {
+				t.Errorf("%s, %q kept: wanted the call not sent, got %v", call, now, h.asked)
+			}
+			if tr.f.counter.failed || tr.f.card.failed || tr.f.who.failed || tr.f.profile.failed {
+				t.Errorf("%s, %q kept: wanted nothing of the new floor's failed", call, now)
+			}
+			close(gate)
+			if now != "" {
+				tr.until(call+": bob's profile", func(string) bool { return tr.f.profile.ok })
+			}
+		}
+	}
+}
+
+// S and Enter on You read the session kept again first: a guest signed in from another terminal
+// is that player on the floor, and a session refused that was signed out there is one no longer.
+func TestSAndEnterReadTheSessionKeptFirst(t *testing.T) {
+	why := "Signed in as ada at https://relay.usr.games, not at http://127.0.0.1:9, which TTY1_RELAY names. Unset TTY1_RELAY to use that session."
+	for _, k := range []engine.Key{'S', engine.KeyEnter} {
+		h := &house{list: three()}
+		tr := open(t, h, t.TempDir(), 80, 24, True)
+		tr.listed(3)
+		tr.press('6')
+		h.mu.Lock()
+		h.handle = "bob"
+		h.mu.Unlock()
+		tr.press(k)
+		if !tr.f.signedIn || tr.f.handle != "bob" || tr.f.field != nil || tr.f.said != words.SignedIn("bob") {
+			t.Errorf("%q: wanted bob's floor, got %q signed in %v, field %q, said %q", k, tr.f.handle, tr.f.signedIn, tr.f.fieldFor, tr.f.said)
+		}
+
+		h = &house{list: three(), refused: why}
+		tr = open(t, h, t.TempDir(), 80, 24, True)
+		tr.listed(3)
+		tr.press('6')
+		h.mu.Lock()
+		h.refused = "" // tty1 logout, as the refusal says
+		h.mu.Unlock()
+		tr.press(k)
+		if tr.f.fieldFor != "email" {
+			t.Errorf("%q: wanted the sign-in started once the refused session is gone, got %q, said %q", k, tr.f.fieldFor, tr.f.said)
+		}
+	}
+}
+
+// A sign-in's answer that comes once the player has started again gives no field the keys that
+// the step they are at does not draw.
+func TestALateSignInAnswerFocusesOnlyItsStepsField(t *testing.T) {
+	h := &house{list: three(), refuse: map[string]error{"code": &arcade.Error{Kind: "wrong-code", Words: "That code is not right."}}}
+	tr := open(t, h, t.TempDir(), 80, 24, True)
+	tr.listed(3)
+	tr.press('S')
+	tr.typed("ada@example.com\n")
+	tr.until("the code", shows(words.CodeSent))
+	gate := make(chan struct{})
+	h.mu.Lock()
+	h.gate = gate
+	h.mu.Unlock()
+	tr.typed("111111\n")
+	tr.held(h, 1)
+	tr.press(engine.KeyEscape) // the field
+	tr.press('S')              // again, from the email
+	close(gate)
+	tr.until("the wrong code said", says("That code is not right."))
+	if tr.f.signStep != 0 || tr.f.fieldFor != "email" {
+		t.Errorf("wanted the email's field at the email's step, got step %d, %q", tr.f.signStep, tr.f.fieldFor)
+	}
+}
+
+// A shorter card puts no one on its switch who was not there.
+func TestAShorterCardKeepsTheSwitchForWhoWasOnIt(t *testing.T) {
+	for _, onSwitch := range []bool{false, true} {
+		h := aDay()
+		tr := open(t, h, t.TempDir(), 80, 24, True)
+		tr.listed(3)
+		tr.to('4', "the card", shows("1 of 3"))
+		tr.press('j')
+		tr.press('j') // rustwake's box, the last
+		if onSwitch {
+			tr.press('j')
+		}
+		h.mu.Lock()
+		h.card.Boxes = h.card.Boxes[:2]
+		h.mu.Unlock()
+		tr.f.Back("putt", nil)
+		tr.until("the shorter card", shows("1 of 2"))
+		tr.press('l') // turns the card off from the switch, and is nothing on a box
+		if onSwitch {
+			tr.until("the card off", shows(cardOffLine))
+		} else {
+			tr.until("a while", func(string) bool { return true })
+		}
+		if want := map[bool]int{false: 1, true: 2}[onSwitch]; tr.f.cardSel != want || h.count("cardoff") != map[bool]int{false: 0, true: 1}[onSwitch] {
+			t.Errorf("on the switch %v: wanted row %d, got %d and %v", onSwitch, want, tr.f.cardSel, h.asked)
+		}
+	}
+}
+
+// The tickets spent are said as soon as the redeem is done, while putting the prize in use is on
+// its way, and still when that finds another session kept.
+func TestARedeemIsSaidBeforeItsUseAnswers(t *testing.T) {
+	h := aDay()
+	tr := open(t, h, t.TempDir(), 120, 40, True)
+	tr.listed(3)
+	tr.to('5', "the counter", shows("You have 120 tickets."))
+	gate := make(chan struct{})
+	h.mu.Lock()
+	h.gate = gate
+	h.mu.Unlock()
+	tr.press('l')
+	tr.press(engine.KeyEnter)
+	tr.typed("yes\n")
+	redeemed := words.Redeemed("mark", "dot", 100)
+	tr.until("the redeem said", says(redeemed))
+	h.mu.Lock()
+	h.handle = "bob"
+	h.mu.Unlock()
+	close(gate)
+	want := redeemed + " " + words.SignedIn("bob")
+	tr.until("the redeem said with bob's floor", func(string) bool { return tr.f.said == want })
+	if h.count("use") != 0 {
+		t.Errorf("wanted nothing put in use under bob, got %v", h.asked)
+	}
+}

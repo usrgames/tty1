@@ -203,9 +203,6 @@ func (h *house) in(ctx context.Context) func() {
 	}
 }
 
-// errMoved is a change confirmed under a seat no longer kept: tty1 sends nothing for it.
-var errMoved = errors.New("moved")
-
 // as is a change under the seat it was confirmed under: noted and answered as change does, or
 // with another seat kept by then, noted as not sent.
 func (h *house) as(seat int, call string) error {
@@ -214,9 +211,25 @@ func (h *house) as(seat int, call string) error {
 	h.mu.Unlock()
 	if moved {
 		h.note("unsent " + call)
-		return errMoved
+		return ErrSeat
+	}
+	if err := h.kept(call); err != nil {
+		return err
 	}
 	return h.change(call)
+}
+
+// kept refuses a call, noted as not sent, once the handle Player read last is no longer the one
+// kept, as tty1 reads its session file again before every call. A guest sends no token.
+func (h *house) kept(call string) error {
+	h.mu.Lock()
+	moved := h.seen != "" && h.handle != h.seen
+	h.mu.Unlock()
+	if moved {
+		h.note("unsent " + call)
+		return ErrSeat
+	}
+	return nil
 }
 
 func (h *house) note(s string) {
@@ -279,6 +292,9 @@ func (h *house) Player() Seat {
 	return Seat{Handle: h.handle, SignedIn: h.handle != "", N: h.seat, Refused: h.refused}
 }
 func (h *house) Profile(ctx context.Context) (arcade.Profile, error) {
+	if err := h.kept("profile"); err != nil {
+		return arcade.Profile{}, err
+	}
 	h.note("profile")
 	defer h.in(ctx)()
 	h.mu.Lock()
@@ -297,11 +313,17 @@ func (h *house) Profile(ctx context.Context) (arcade.Profile, error) {
 	return p, err
 }
 func (h *house) Who(ctx context.Context) ([]arcade.Present, error) {
+	if err := h.kept("who"); err != nil {
+		return nil, err
+	}
 	h.note("who")
 	defer h.in(ctx)()
 	return make([]arcade.Present, h.present), h.arcade
 }
 func (h *house) Card(ctx context.Context) (arcade.Card, error) {
+	if err := h.kept("card"); err != nil {
+		return arcade.Card{}, err
+	}
 	h.note("card")
 	defer h.in(ctx)()
 	h.mu.Lock()
@@ -314,6 +336,9 @@ func (h *house) Card(ctx context.Context) (arcade.Card, error) {
 	return c, h.arcade
 }
 func (h *house) Counter(ctx context.Context) (arcade.Counter, error) {
+	if err := h.kept("counter"); err != nil {
+		return arcade.Counter{}, err
+	}
 	h.note("counter")
 	defer h.in(ctx)()
 	h.mu.Lock()
@@ -356,7 +381,8 @@ func (h *house) Redeem(_ context.Context, seat int, kind, name string, price int
 	}
 	return h.counter.Tickets, nil
 }
-func (h *house) Use(_ context.Context, seat int, kind, name string) error {
+func (h *house) Use(ctx context.Context, seat int, kind, name string) error {
+	defer h.in(ctx)()
 	err := h.as(seat, "use "+kind+" "+name)
 	if err == nil {
 		h.mu.Lock()
@@ -383,7 +409,8 @@ func (h *house) Login(ctx context.Context, email string) error {
 	defer h.in(ctx)()
 	return h.change("login " + email)
 }
-func (h *house) Code(_ context.Context, email, code string) (bool, error) {
+func (h *house) Code(ctx context.Context, email, code string) (bool, error) {
+	defer h.in(ctx)()
 	if err := h.change("code " + email + " " + code); err != nil {
 		return false, err
 	}
@@ -410,7 +437,10 @@ func (h *house) Logout(_ context.Context, seat int) (string, error) {
 	h.mu.Unlock()
 	if moved {
 		h.note("unsent logout")
-		return "", errMoved
+		return "", ErrSeat
+	}
+	if err := h.kept("logout"); err != nil {
+		return "", err
 	}
 	h.note("logout")
 	h.mu.Lock()
@@ -419,6 +449,9 @@ func (h *house) Logout(_ context.Context, seat int) (string, error) {
 	return "Signed out.", nil
 }
 func (h *house) Stamps(ctx context.Context) (arcade.Stamps, error) {
+	if err := h.kept("stamps"); err != nil {
+		return arcade.Stamps{}, err
+	}
 	h.note("stamps")
 	defer h.in(ctx)()
 	h.mu.Lock()
@@ -444,6 +477,9 @@ func stampsOf(t *testing.T, body string) arcade.Stamps {
 	return s
 }
 func (h *house) Scores(ctx context.Context, game string) (arcade.Board, error) {
+	if err := h.kept("scores"); err != nil {
+		return arcade.Board{}, err
+	}
 	h.note("scores " + game)
 	defer h.in(ctx)()
 	return h.boards[game], h.arcade
