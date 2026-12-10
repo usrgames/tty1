@@ -276,9 +276,10 @@ func (f *Floor) tileWords(fb *engine.FrameBuffer, l lay, r rect, i int, far floa
 		name = plain
 	}
 	sayIn(x, y, g.Name+"(6)", name)
-	// A guest's wall shows no scores: they are a signed-in player's day.
+	// A guest's wall shows no scores or stamps: they are a signed-in player's day, and forgotten
+	// with the player.
 	day := f.warm(g.dayAt)
-	if marks := f.stamps.Marks(g.Name); f.signedIn && marks != "" && in(y) && far < 0.5 {
+	if marks := f.stamps.Marks(g.Name); marks != "" && in(y) && far < 0.5 {
 		stampsAt(fb, x+w-3, y, marks, f.tone(plain, day), f.tone(dim, day))
 	}
 	sayIn(x, y+1, g.Players, dim)
