@@ -579,6 +579,9 @@ func TestPicturesAreFetchedForListedGamesAndKept(t *testing.T) {
 	h.list = append(three(), Row{Name: "gone", Ready: true})
 	tr := open(t, h, dir, 80, 24, True)
 	tr.until("the pictures", func(string) bool { return tr.f.tiles[tr.f.sel].pic != nil && h.count("picture rustwake") == 1 })
+	if tr.f.tiles[tr.f.sel].picAt < 0 {
+		t.Error("wanted the picture fetched after the first frame to warm in")
+	}
 	if h.count("picture gone") != 0 {
 		t.Errorf("asked for the picture of a game the list does not give: %v", h.asked)
 	}
@@ -721,6 +724,35 @@ func TestOnlyThePicturesDrawnAreHeld(t *testing.T) {
 	}
 	if h.count("picture") != 40 {
 		t.Errorf("wanted each picture fetched once, kept and read again, got %d fetches", h.count("picture"))
+	}
+
+	// Pictures are not drawn in words, and none is held there.
+	tr.f.Resize(79, 24)
+	for range 5 {
+		tr.frame()
+	}
+	for _, g := range tr.f.tiles {
+		if g.pic != nil {
+			t.Errorf("%s's picture is held in words", g.Name)
+		}
+	}
+
+	// A floor that opens on all of them home reads before its first frame only those it draws.
+	tr.f.Close()
+	h.home, h.listed = h.list, make(chan struct{})
+	tr = open(t, h, dir, 120, 40, True)
+	tr.frame()
+	held := 0
+	for i, g := range tr.f.tiles {
+		if g.pic != nil {
+			held++
+			if !slices.Contains(tr.f.drawn, i) {
+				t.Errorf("%s's picture was read for the first frame, which did not draw it", g.Name)
+			}
+		}
+	}
+	if held == 0 || tr.f.tiles[tr.f.sel].pic == nil {
+		t.Errorf("wanted the first frame to open on its pictures, got %d", held)
 	}
 }
 

@@ -301,7 +301,7 @@ func (f *Floor) setRows(rows []Row, s state) {
 // the pictures it will draw are read at once, so that the floor opens with them.
 func (f *Floor) see() {
 	drawn := map[int]bool{}
-	if l := f.wall(); !l.words && !f.tooSmall() {
+	if l := f.wall(); !l.words { // a window too small is in words too
 		if f.opened {
 			for _, i := range f.drawn {
 				drawn[i] = true
@@ -342,7 +342,7 @@ func (f *Floor) see() {
 // shown puts up a game's picture read from what is kept, warming in the first time it shows.
 func (f *Floor) shown(name string, pic *bitmap.Bitmap) {
 	for i := range f.tiles {
-		if t := &f.tiles[i]; t.Name == name && t.read {
+		if t := &f.tiles[i]; t.Name == name {
 			t.pic = pic
 			if pic != nil && !t.had {
 				t.picAt, t.had = f.t, true
