@@ -9,6 +9,9 @@ import (
 	"image/color"
 	"image/gif"
 	"image/png"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
@@ -158,6 +161,7 @@ type house struct {
 	handle   string
 	mark     string
 	stamps   arcade.Stamps
+	noStamps bool // the arcade does not answer for stamps from now; held under mu
 	boards   map[string]arcade.Board
 	arcade   error // what every arcade call answers, if set
 	bring    func(ctx context.Context, game string, progress func(done, of int64)) error
@@ -222,7 +226,27 @@ func (h *house) Mark(context.Context) (string, error) {
 }
 func (h *house) Stamps(context.Context) (arcade.Stamps, error) {
 	h.note("stamps")
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.noStamps {
+		return arcade.Stamps{}, arcade.ErrUnreachable
+	}
 	return h.stamps, h.arcade
+}
+
+// stampsOf returns stamps as the arcade gives them for an answer of body.
+func stampsOf(t *testing.T, body string) arcade.Stamps {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, _ *http.Request) {
+		rw.Header().Set("Content-Type", "application/json")
+		io.WriteString(rw, body)
+	}))
+	defer srv.Close()
+	s, err := arcade.Client{Relay: srv.URL}.Stamps(context.Background(), "a token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
 }
 func (h *house) Scores(_ context.Context, game string) (arcade.Board, error) {
 	h.note("scores " + game)
@@ -475,30 +499,39 @@ func TestScoresAreAPlayersAndAskedOfTheGamesDrawn(t *testing.T) {
 }
 
 // At midnight UTC, with the floor open, what was lit goes out and today's boards and stamps are
-// asked again.
+// asked again, the old day's put away meanwhile.
 func TestTheArcadesDayTurnsOverOnAnOpenFloor(t *testing.T) {
 	dir := t.TempDir()
 	Started(dir, "breakshot", day9)
 	now := day9
 	h := &house{list: three(), handle: "ada", boards: map[string]arcade.Board{
 		"breakshot": {Day: "2026-12-09", Board: []arcade.Placing{{Rank: 1, Handle: "ana", Score: 12}}},
-	}}
+	}, stamps: stampsOf(t, `{"has": {"breakshot": ["played"]}, "yours": [{"game": "breakshot", "stamp": "played"}]}`), listed: make(chan struct{})}
 	f := New(h, Config{Dir: dir, Now: func() time.Time { return now }, Colours: True})
 	t.Cleanup(f.Close)
 	fb, _ := engine.NewFrameBuffer(80, 24)
 	f.Resize(80, 24)
 	tr := &trip{t: t, f: f, kb: engine.NewKeyboard(), fb: fb}
-	tr.until("the board", shows("best 12"))
+	// The stamps come before the list: a game's tile shows them when it comes.
+	tr.until("the stamps", func(string) bool { return h.times("stamps") == 1 })
+	close(h.listed)
+	tr.until("the board and stamps", func(s string) bool { return strings.Contains(s, "best 12") && strings.Contains(s, "●") })
 	if !f.lit["breakshot"] {
 		t.Fatal("wanted breakshot lit on the day it was started")
 	}
 	asked, stamps := h.times("scores breakshot"), h.times("stamps")
+	h.mu.Lock()
+	h.noStamps = true
+	h.mu.Unlock()
 	now = day9.Add(6 * time.Hour)
 	tr.until("the new day's board and stamps", func(string) bool {
 		return h.times("scores breakshot") > asked && h.times("stamps") > stamps
 	})
 	if f.lit["breakshot"] {
 		t.Error("breakshot still lit on the next day")
+	}
+	if marks := f.stamps.Marks("breakshot"); marks != "" {
+		t.Errorf("wanted the old day's stamps put away, got %q", marks)
 	}
 }
 

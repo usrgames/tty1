@@ -113,6 +113,7 @@ type Floor struct {
 	cols  int // columns asked for with + and -; 0 lets the width choose
 
 	handle, mark string
+	stamps       arcade.Stamps // the player's, for every game, whether its tile is up yet
 	signedIn     bool
 	noList       bool // the site's list could not be read
 	noArcade     bool // the arcade did not answer the last call
@@ -147,7 +148,6 @@ type tile struct {
 	read        bool           // its kept picture has been asked for since it was last dropped
 	had         bool           // a picture of it has been shown, so one read again does not warm in
 	best, yours string
-	stamps      string
 	dayAt       float64 // when today's board arrived; -1 for none
 	asked       bool    // today's board has been asked for
 }
@@ -416,11 +416,8 @@ func (f *Floor) askStamps() {
 	f.call(func(ctx context.Context) func() {
 		s, err := f.tty1.Stamps(ctx)
 		return func() {
-			if !f.answered(err) {
-				return
-			}
-			for i := range f.tiles {
-				f.tiles[i].stamps = s.Marks(f.tiles[i].Name)
+			if f.answered(err) {
+				f.stamps = s
 			}
 		}
 	})
@@ -470,10 +467,10 @@ func (f *Floor) answered(err error) bool {
 
 // forget drops a player's day, for a guest's floor.
 func (f *Floor) forget() {
-	f.mark, f.noArcade = "", false
+	f.mark, f.stamps, f.noArcade = "", arcade.Stamps{}, false
 	for i := range f.tiles {
 		t := &f.tiles[i]
-		t.best, t.yours, t.stamps, t.dayAt, t.asked = "", "", "", -1, false
+		t.best, t.yours, t.dayAt, t.asked = "", "", -1, false
 	}
 }
 
@@ -502,8 +499,9 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 		// day's.
 		f.lighten()
 		for i := range f.tiles {
-			f.tiles[i].asked, f.tiles[i].best, f.tiles[i].yours, f.tiles[i].stamps = false, "", "", ""
+			f.tiles[i].asked, f.tiles[i].best, f.tiles[i].yours = false, "", ""
 		}
+		f.stamps = arcade.Stamps{}
 		if f.signedIn {
 			f.askStamps()
 		}
