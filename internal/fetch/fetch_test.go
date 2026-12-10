@@ -210,3 +210,24 @@ func TestOnlyAPlainNameGoesIntoAnAddress(t *testing.T) {
 		}
 	}
 }
+
+// A game's still is asked of the site at the one place it pins them, and no more of it is read
+// than a still can weigh. A name that is no game's goes into no address.
+func TestAGamesStillIsAskedOfTheSiteAndCapped(t *testing.T) {
+	c, _ := serve(t, map[string]string{
+		"/media/putt/putt.png": "a still",
+		"/media/huge/huge.png": strings.Repeat("x", MaxPicture+1),
+	})
+	if got, err := c.Picture(context.Background(), "putt"); err != nil || string(got) != "a still" {
+		t.Errorf("wanted the still as served, got %q and %v", got, err)
+	}
+	if got, err := c.Picture(context.Background(), "huge"); !errors.Is(err, ErrAnswer) || got != nil {
+		t.Errorf("a still over the cap: wanted %v and nothing, got %d bytes and %v", ErrAnswer, len(got), err)
+	}
+	if _, err := c.Picture(context.Background(), "gone"); err == nil {
+		t.Error("a still the site does not have: wanted an error")
+	}
+	if _, err := c.Picture(context.Background(), "../etc"); !errors.Is(err, ErrAnswer) {
+		t.Errorf("a name that is no game's: wanted %v, got %v", ErrAnswer, err)
+	}
+}

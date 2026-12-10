@@ -10,10 +10,10 @@ import (
 	"testing"
 )
 
-// tty1 has one dependency, glonk, for the one question doctor asks a terminal. The packages
-// that decide what is installed and run must never come to lean on it, or on anything else from
-// outside: what tty1 trusts is settled by this repository and Go's standard library alone. The
-// README says so, and this holds it.
+// tty1 has one dependency, glonk, for the floor and the question doctor asks a terminal. The
+// packages that decide what is installed and run must never come to lean on it, or on anything
+// else from outside: what tty1 trusts is settled by this repository and Go's standard library
+// alone. The README says so, and this holds it.
 func TestWhatDecidesAnInstallImportsTheStandardLibraryAlone(t *testing.T) {
 	guarded := []string{"release", "unpack", "version", "fetch", "shelf", "arcade"}
 	for _, pkg := range guarded {

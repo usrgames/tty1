@@ -25,6 +25,7 @@ import (
 
 	"usr.games/tty1/internal/arcade"
 	"usr.games/tty1/internal/fetch"
+	"usr.games/tty1/internal/floor"
 	"usr.games/tty1/internal/release"
 	"usr.games/tty1/internal/shelf"
 	"usr.games/tty1/internal/unpack"
@@ -49,6 +50,10 @@ type App struct {
 	// Exec starts a game in this process's place, with env as its environment, so that the game
 	// has the terminal to itself.
 	Exec func(program string, args, env []string) error
+	// Child starts a game as Exec does but as a child of tty1's, for the floor, and waits for it
+	// to end, saying whether it ended by itself with nothing wrong. Its error is one the game could
+	// not be started for.
+	Child func(program string, args, env []string) (clean bool, err error)
 	// Environ is this process's environment, which a program tty1 starts is given.
 	Environ []string
 
@@ -62,6 +67,7 @@ type App struct {
 	Manual []byte
 
 	prompter *prompter
+	progress func(done, of int64) // told how much of a download has come, if set
 }
 
 // Names no game may have: they are the studio's own programs, which install another way. The
@@ -87,6 +93,7 @@ const width = 78
 const usage = `tty1 is the usr.games launcher: it brings the games home,
 keeps them current, and starts them.
 
+  tty1                    open the floor: walk the games and play them
   tty1 NAME [...]         play a game, bringing it home first if need be
   tty1 ls                 list the games
   tty1 install NAME       bring a game home
@@ -323,25 +330,7 @@ func (a *App) ls(ctx context.Context) int {
 	for _, name := range refused {
 		fmt.Fprintln(a.Err, fit(Clean(fmt.Sprintf("The list of games has a row tty1 cannot use, %q, so it is left out.", name))))
 	}
-	// A line for each row, then for each program no row is of, which is every program of a list
-	// that gives no rows.
-	lines := slices.Clone(rows)
-	held := map[string]bool{}
-	for _, r := range rows {
-		held[r.Program] = true
-	}
-	listed := map[string]bool{}
-	for _, g := range games {
-		listed[g.Name] = true
-		if !held[g.Name] {
-			lines = append(lines, fetch.Row{Name: g.Name, Program: g.Name, Players: g.Players, Blurb: g.Blurb})
-		}
-	}
-	for _, name := range a.installed() {
-		if !listed[name] {
-			lines = append(lines, fetch.Row{Name: name, Program: name, Blurb: "(no longer on the list)"})
-		}
-	}
+	lines, _ := a.lines(games, rows)
 
 	// Signed in, a row also says how today goes: its best, the player's own, and their stamps.
 	var session arcade.Session
@@ -425,6 +414,31 @@ func (a *App) ls(ctx context.Context) int {
 		fmt.Fprintln(a.Out, "No games are listed yet.")
 	}
 	return 0
+}
+
+// lines returns a line for each row of the list, then for each program no row is of, which is
+// every program of a list that gives no rows, then for each game installed that the list does not
+// give. The first listed of them are the list's.
+func (a *App) lines(games []fetch.Game, rows []fetch.Row) (lines []fetch.Row, listed int) {
+	lines = slices.Clone(rows)
+	held := map[string]bool{}
+	for _, r := range rows {
+		held[r.Program] = true
+	}
+	given := map[string]bool{}
+	for _, g := range games {
+		given[g.Name] = true
+		if !held[g.Name] {
+			lines = append(lines, fetch.Row{Name: g.Name, Program: g.Name, Players: g.Players, Blurb: g.Blurb})
+		}
+	}
+	listed = len(lines)
+	for _, name := range a.installed() {
+		if !given[name] {
+			lines = append(lines, fetch.Row{Name: name, Program: name, Blurb: "(no longer on the list)"})
+		}
+	}
+	return lines, listed
 }
 
 // usable returns the rows of the site's list that tty1 can use, in the list's order, and the names
@@ -642,7 +656,12 @@ func (a *App) fetch(ctx context.Context, program, called string, m release.Manif
 	if err != nil {
 		return "", err
 	}
-	err = m.Check(file.Name, io.TeeReader(body, archive))
+	var got io.Reader = body
+	if a.progress != nil {
+		a.progress(0, file.Size)
+		got = &told{r: body, of: file.Size, tell: a.progress}
+	}
+	err = m.Check(file.Name, io.TeeReader(got, archive))
 	body.Close()
 	if err != nil {
 		return "", fmt.Errorf("%s %s was not installed: what was downloaded is not what the release names: %w.", called, m.Version, err)
@@ -810,10 +829,10 @@ func (a *App) start(ctx context.Context, name, program string, args []string) er
 	}
 	path, _ := a.Shelf.Program(program)
 	// A game is given a token for playing, and what its player uses, only as tty1 just had
-	// them, never as it inherited them.
+	// them, never as it inherited them; and that it was started from the floor only by the floor.
 	var env []string
 	for _, kv := range a.Environ {
-		if !strings.HasPrefix(kv, "TTY1_PLAY=") && !strings.HasPrefix(kv, "TTY1_RELAY=") && !strings.HasPrefix(kv, "TTY1_USES=") {
+		if !strings.HasPrefix(kv, "TTY1_PLAY=") && !strings.HasPrefix(kv, "TTY1_RELAY=") && !strings.HasPrefix(kv, "TTY1_USES=") && !strings.HasPrefix(kv, "TTY1_FLOOR=") {
 			env = append(env, kv)
 		}
 	}
@@ -823,6 +842,9 @@ func (a *App) start(ctx context.Context, name, program string, args []string) er
 			env = append(env, "TTY1_USES="+uses)
 		}
 	}
+	// Lit on the floor for the rest of the arcade's day. A note that cannot be written only
+	// leaves it unlit, which is no reason not to play.
+	_ = floor.Started(a.Shelf.Dir(), name, a.Now())
 	if err := a.Exec(path, append([]string{program}, args...), env); err != nil {
 		return fmt.Errorf("%s could not be started: %w.", name, err)
 	}

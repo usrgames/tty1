@@ -46,6 +46,16 @@ func TestThePageNamesEveryCommandTheHelpNames(t *testing.T) {
 			continue
 		}
 		commands++
+		// tty1 alone, with nothing after it, opens the floor.
+		if strings.HasPrefix(line, "  tty1  ") {
+			if !strings.HasPrefix(synopsis, ".B tty1\n.br\n") {
+				t.Errorf("the help names `tty1` alone, and the page's synopsis does not")
+			}
+			if !strings.Contains(description, ".TP\n.B tty1\n") {
+				t.Errorf("the help names `tty1` alone, and the page does not describe it")
+			}
+			continue
+		}
 		// A game's name alone, as in tty1 NAME, is a word the player puts in: italic in the page.
 		if words[1] == "NAME" {
 			if !strings.Contains(synopsis, ".B tty1\n.I name\n") {
@@ -69,7 +79,8 @@ func TestThePageNamesEveryCommandTheHelpNames(t *testing.T) {
 	}
 	for _, want := range []string{
 		".SH FILES", "~/.local/share/tty1/games/", "~/.local/share/tty1/staging/", "~/.local/share/tty1/man/tty1.1", "~/.local/share/tty1/session.json",
-		".SH ENVIRONMENT", ".B TTY1_HOME", ".B TTY1_SITE", ".B TTY1_RELEASES", ".B TTY1_RELAY", ".B TTY1_PLAY", ".B TTY1_USES", ".B XDG_DATA_HOME",
+		"~/.local/share/tty1/floor.json", "~/.local/share/tty1/pictures/",
+		".SH ENVIRONMENT", ".B TTY1_HOME", ".B TTY1_SITE", ".B TTY1_RELEASES", ".B TTY1_RELAY", ".B TTY1_PLAY", ".B TTY1_USES", ".B TTY1_FLOOR", ".B NO_COLOR", ".B XDG_DATA_HOME",
 		".SH EXIT STATUS", ".B 0\n", ".B 1\n", ".B 2\n",
 	} {
 		if !strings.Contains(page, want) {

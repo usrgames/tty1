@@ -3,6 +3,8 @@
 tty1 \- the usr.games launcher
 .SH SYNOPSIS
 .B tty1
+.br
+.B tty1
 .I name
 .RI [ argument " ...]"
 .br
@@ -62,6 +64,29 @@ tty1 \- the usr.games launcher
 brings the games of usr.games home, keeps them current, and starts them.
 It keeps what it installs in one folder of its own and puts nothing on your
 .BR PATH .
+.TP
+.B tty1
+Alone, in a terminal, opens the floor: a wall of the games, the one you face
+in its own colours and the rest in green, lit if started here today.
+Arrows or
+.BR h ", " j ", " k ", " l
+walk it,
+.B Enter
+plays the game you face, bringing it home or up to date first,
+.BR + " and " \-
+choose one to three columns,
+.B ?\&
+shows the keys and
+.B q
+quits.
+The game runs as a child of
+.BR tty1 ,
+and the floor opens again when it ends.
+Signed in, the wall also shows today's best of each game, yours and your
+stamps.
+Off a terminal,
+.B tty1
+alone prints its help.
 .TP
 .BI "tty1 " name " \fR[\fIargument\fR ...]"
 Starts a game by its name alone, as
@@ -296,6 +321,13 @@ command but
 .BR "tty1 logout" ,
 which ends its session and removes it all the same.
 .TP
+.I ~/.local/share/tty1/floor.json
+What the floor keeps: the games started today, the games it has shown, and
+which release each kept picture is of.
+.TP
+.I ~/.local/share/tty1/pictures/
+The pictures of the games, from the site, kept for the floor.
+.TP
 .I ~/.local/share/tty1/staging/
 A release while it is downloaded and checked.
 It is empty when
@@ -359,6 +391,17 @@ It is not passed on as
 .B tty1
 was given it.
 .TP
+.B TTY1_FLOOR
+Not read by
+.BR tty1 :
+set to
+.B 1
+for a game started from the floor, so that the game knows the floor waits
+for it.
+It is not passed on as
+.B tty1
+was given it.
+.TP
 .B XDG_DATA_HOME
 Where programs keep their data, if not in
 .IR ~/.local/share .
@@ -366,7 +409,10 @@ Where programs keep their data, if not in
 .BR COLORTERM ", " TERM
 What
 .B tty1 doctor
-goes by for colour, as the games do.
+and the floor go by for colour, as the games do.
+.TP
+.B NO_COLOR
+Set, the floor draws in the terminal's own colours.
 .PP
 The first four are for trying
 .B tty1

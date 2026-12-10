@@ -1,0 +1,16 @@
+ #!/usr/games             [Games]        wed 9 dec   kyro ★
+
+
+
+                                         ┌────────────────┐
+  breakshot(6)        putt(6)            │rustwake(6)  ●○○│
+  2p net              1p                 │2p net   best 12│
+                                         └────────────────┘
+
+
+
+
+  Clear the rogue machines out of a dark       Enter  play
+  plant.                                          yours 30
+
+ ←↑↓→ walk   +- zoom   ? keys   Q quit
