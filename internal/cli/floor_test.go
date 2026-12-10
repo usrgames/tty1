@@ -285,6 +285,16 @@ func TestASignalToTty1IsPassedToTheGame(t *testing.T) {
 	}
 }
 
+// The list's words reach the floor as words only, as ls prints them.
+func TestTheListReachesTheFloorAsWordsOnly(t *testing.T) {
+	w := newWorld(t)
+	w.files["/etc/games.json"] = []byte(`{"schema": 1, "games": [{"name": "rustwake", "players": "1p\u001b[2J\u009b2J", "blurb": "Clear\u001b[31m the\u0007 plant.\r\nsecond\u2028 line\u202e"}]}`)
+	rows, err := (&asked{a: w.app}).Listed(context.Background())
+	if err != nil || len(rows) != 1 || rows[0].Players != "1p[2J2J" || rows[0].Blurb != "Clear[31m the plant.second line" {
+		t.Errorf("wanted rustwake's words alone, got %+v %v", rows, err)
+	}
+}
+
 // A game not home is brought home by the install tty1 install is, then started.
 func TestAGameNotHomeComesHomeAndStarts(t *testing.T) {
 	w := newWorld(t)
