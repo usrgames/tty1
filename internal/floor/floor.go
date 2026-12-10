@@ -85,8 +85,8 @@ type Tty1 interface {
 	Listed(ctx context.Context) ([]Row, error)
 	// Picture returns the site's still of a game the list gives.
 	Picture(ctx context.Context, game string) ([]byte, error)
-	// Player returns the handle of the player signed in, if one is.
-	Player() (handle string, signedIn bool)
+	// Player reads again who tty1 keeps signed in.
+	Player() Seat
 	// Profile returns the profile of the player signed in, which carries their mark.
 	Profile(ctx context.Context) (arcade.Profile, error)
 	// Stamps returns the stamps of the player signed in.
@@ -97,16 +97,17 @@ type Tty1 interface {
 	Who(ctx context.Context) ([]arcade.Present, error)
 	// Card returns this week's card.
 	Card(ctx context.Context) (arcade.Card, error)
-	// SetCardOff turns the player's card off, or on again.
-	SetCardOff(ctx context.Context, off bool) error
+	// SetCardOff turns the player's card off, or on again. It and every change below are sent
+	// only under the seat they were confirmed under: with another session kept by then, never.
+	SetCardOff(ctx context.Context, seat int, off bool) error
 	// Counter returns the prize counter.
 	Counter(ctx context.Context) (arcade.Counter, error)
 	// Redeem trades tickets for a prize at the price the player saw, and returns the tickets left.
-	Redeem(ctx context.Context, kind, name string, price int) (int, error)
+	Redeem(ctx context.Context, seat int, kind, name string, price int) (int, error)
 	// Use has the player use a prize of theirs, or the default of its kind.
-	Use(ctx context.Context, kind, name string) error
+	Use(ctx context.Context, seat int, kind, name string) error
 	// SetPlan sets the player's plan; an empty one clears it.
-	SetPlan(ctx context.Context, plan string) error
+	SetPlan(ctx context.Context, seat int, plan string) error
 	// Login has the arcade mail a code to email.
 	Login(ctx context.Context, email string) error
 	// Code signs in with the code mailed to email and keeps the session as tty1 login does, or
@@ -116,10 +117,22 @@ type Tty1 interface {
 	Create(ctx context.Context, handle string) error
 	// Logout signs the player out here and at the arcade as tty1 logout does, and returns what
 	// tty1 logout says of it.
-	Logout(ctx context.Context) (string, error)
+	Logout(ctx context.Context, seat int) (string, error)
 	// Bring brings a game home, the way tty1 install does, telling progress how much of its
 	// download has come once the download starts.
 	Bring(ctx context.Context, game string, progress func(done, of int64)) error
+}
+
+// Seat is who tty1 keeps signed in, as the floor reads it.
+type Seat struct {
+	Handle   string
+	SignedIn bool
+	// N changes whenever the session kept does, so that a change is sent only under the session
+	// the player confirmed it under.
+	N int
+	// Refused is why a session kept here is not used, as the commands say it. The floor's sign-in
+	// refuses with it too, as tty1 login does, and never writes over that session.
+	Refused string
 }
 
 // Config is where the floor keeps what it keeps, and how it reaches the terminal.
@@ -148,6 +161,8 @@ type Floor struct {
 	cols  int // columns asked for with + and -; 0 lets the width choose
 
 	handle, mark string
+	seat         int           // the session's, as Player last read it
+	refused      string        // why a session kept here is not used, if it is not
 	stamps       arcade.Stamps // the player's, for every game, whether its tile is up yet
 	signedIn     bool
 	noList       bool // the site's list could not be read
@@ -220,7 +235,8 @@ func New(t Tty1, c Config) *Floor {
 	f.calls = make(chan struct{}, atOnce)
 	f.lighten()
 	f.setRows(t.Home(), load(c.Dir))
-	f.handle, f.signedIn = t.Player()
+	f.sit()
+	f.said = f.refused
 	f.call(func(ctx context.Context) func() {
 		rows, err := t.Listed(ctx)
 		return func() { f.listed(rows, err) }
@@ -241,17 +257,21 @@ func (f *Floor) Back(game string, err error) {
 		f.said = err.Error()
 	}
 	f.lighten()
-	// Starting a game may have found the session ended.
-	was, before := f.signedIn, f.handle
-	f.handle, f.signedIn = f.tty1.Player()
+	// Starting a game may have found the session ended, or another kept.
+	was := f.signedIn
+	moved := f.sit()
 	if !f.signedIn {
-		if was && f.said == "" {
+		switch {
+		case f.said != "":
+		case f.refused != "":
+			f.said = f.refused
+		case was:
 			f.said = endedLine
 		}
 		f.forget()
 		return
 	}
-	if !was || f.handle != before {
+	if !was || moved {
 		f.forget() // nothing of another player's day, or a guest's, is this player's
 		f.askPlayer()
 		return
@@ -264,6 +284,14 @@ func (f *Floor) Back(game string, err error) {
 			f.askScores(i)
 		}
 	}
+}
+
+// sit reads who tty1 keeps signed in again, and says whether the session kept changed.
+func (f *Floor) sit() bool {
+	s := f.tty1.Player()
+	moved := s.N != f.seat
+	f.handle, f.signedIn, f.seat, f.refused = s.Handle, s.SignedIn, s.N, s.Refused
+	return moved
 }
 
 // Close stops what the floor started and waits for it: a game half brought home is cleared
@@ -527,6 +555,7 @@ func (f *Floor) forget() {
 		t.best, t.yours, t.dayAt, t.asked, t.asking, t.board, t.you = "", "", -1, false, false, nil, nil
 	}
 	f.dropAnswers()
+	f.strip, f.yes = "", prize{} // what was said to, and asked of, the player before is not this one's
 	if f.field != nil && f.fieldFor != "email" && f.fieldFor != "code" && f.fieldFor != "handle" {
 		f.field, f.fieldFor = nil, ""
 	}
@@ -617,6 +646,9 @@ func (f *Floor) Update(dt float64, in *engine.Input) error {
 			continue
 		case e.Key >= '1' && e.Key <= '6':
 			f.setPage(int(e.Key-'1'), false)
+			continue
+		case (e.Key == 's' || e.Key == 'S') && !f.signedIn && f.refused != "":
+			f.said = f.refused // as tty1 login refuses: the session kept here is not written over
 			continue
 		case (e.Key == 's' || e.Key == 'S') && !f.signedIn:
 			f.startSignIn()
@@ -900,11 +932,19 @@ func (f *Floor) drawChip(fb *engine.FrameBuffer, x, y int) {
 // drawHelp is the panel of keys over the wall.
 func (f *Floor) drawHelp(fb *engine.FrameBuffer) {
 	w, h := 50, len(keys)+4
+	if f.signedIn {
+		h--
+	}
 	x, y := (f.w-w)/2, max(0, (f.h-h)/2)
 	widget.Panel{Title: "Keys", Style: cell(plain), Fill: cell(plain)}.Draw(fb, x, y, w, h)
-	for i, k := range keys {
-		say(fb, x+2, y+2+i, k[0], bright)
-		say(fb, x+20, y+2+i, k[1], dim)
+	y += 2
+	for _, k := range keys {
+		if k[0] == "S" && f.signedIn {
+			continue // signing in is a guest's
+		}
+		say(fb, x+2, y, k[0], bright)
+		say(fb, x+20, y, k[1], dim)
+		y++
 	}
 }
 
@@ -947,6 +987,15 @@ func wrap(text string, w int) []string {
 		}
 		line := ""
 		for _, word := range strings.Fields(para) {
+			for w > 0 && engine.TextWidth(word) > w {
+				// A word longer than a line is cut, so that it stays inside what holds it.
+				if line != "" {
+					lines = append(lines, line)
+				}
+				line, word = cut(word, w)
+				lines = append(lines, line)
+				line = ""
+			}
 			if line != "" && engine.TextWidth(line)+1+engine.TextWidth(word) > w {
 				lines = append(lines, line)
 				line = ""
@@ -959,4 +1008,15 @@ func wrap(text string, w int) []string {
 		lines = append(lines, line)
 	}
 	return lines
+}
+
+// cut splits s where it would pass w columns, keeping at least one character before the cut.
+func cut(s string, w int) (head, tail string) {
+	n := 0
+	for i, r := range s {
+		if n += engine.TextWidth(string(r)); n > w && i > 0 {
+			return s[:i], s[i:]
+		}
+	}
+	return s, ""
 }

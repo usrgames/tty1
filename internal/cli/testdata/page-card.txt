@@ -26,7 +26,7 @@ ada at 80x24
 
 ada at 120x40
 
- #!/usr/games                          Games  Today  Boards  [Card]  Prizes  You                      wed 9 dec   ada ★
+ #!/usr/games                          Games  Today  Boards  [Card]  Prizes  You                      wed 9 dec   ada ♠
 
 
 

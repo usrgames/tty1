@@ -28,6 +28,11 @@ func SigningAt(relay string) string {
 	return fmt.Sprintf("Signing in at %s, which TTY1_RELAY names.", relay)
 }
 
+// Already refuses a sign-in over a session kept here.
+func Already(handle string) string {
+	return fmt.Sprintf("Signed in as %s already. tty1 logout first to sign in as someone else.", handle)
+}
+
 // SignedIn says who is signed in now.
 func SignedIn(handle string) string { return fmt.Sprintf("Signed in as %s.", handle) }
 

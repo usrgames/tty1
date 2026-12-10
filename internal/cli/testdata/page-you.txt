@@ -5,7 +5,7 @@ ada at 80x24
 
 
  ┌────────────────────────────────────────────────────────────────────────────┐
- │ ada ★                                                         Tickets: 120 │
+ │ ada ♠                                                         Tickets: 120 │
  │                                                           Since 2026-11-29 │
  │ Plays breakshot (14 matches, 9 won)                                        │
  │ Plan: Sinks the eight from anywhere                                        │
@@ -26,7 +26,7 @@ ada at 80x24
 
 ada at 120x40
 
- #!/usr/games                          Games  Today  Boards  Card  Prizes  [You]                      wed 9 dec   ada ★
+ #!/usr/games                          Games  Today  Boards  Card  Prizes  [You]                      wed 9 dec   ada ♠
 
 
 
@@ -39,7 +39,7 @@ ada at 120x40
 
 
                      ┌────────────────────────────────────────────────────────────────────────────┐
-                     │ ada ★                                                         Tickets: 120 │
+                     │ ada ♠                                                         Tickets: 120 │
                      │                                                           Since 2026-11-29 │
                      │ Plays breakshot (14 matches, 9 won)                                        │
                      │ Plan: Sinks the eight from anywhere                                        │
@@ -107,7 +107,7 @@ a guest at 80x24
 
 
 
- Tab pages   ? keys   Q quit
+ Enter sign in   Tab pages   ? keys   Q quit
 
 
 a guest at 120x40
@@ -149,7 +149,7 @@ a guest at 120x40
 
 
 
- Tab pages   ? keys   Q quit
+ Enter sign in   Tab pages   ? keys   Q quit
 
 
 a guest at 60x16
@@ -168,5 +168,5 @@ a guest at 60x16
 
 
 
- Tab pages   ? keys   Q quit
+ Enter sign in   Tab pages   ? keys   Q quit
 

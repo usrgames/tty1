@@ -105,7 +105,7 @@ func (a *App) login(ctx context.Context) error {
 	if s, ok, err := arcade.Load(a.Shelf.Session()); err != nil {
 		return err
 	} else if ok {
-		return fmt.Errorf("Signed in as %s already. tty1 logout first to sign in as someone else.", s.Handle)
+		return errors.New(words.Already(s.Handle))
 	}
 	c := a.client(a.Relay)
 	if a.Relay != arcade.Relay {
