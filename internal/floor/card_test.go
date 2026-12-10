@@ -79,6 +79,35 @@ func TestACardEndsAtHalfASecondOnAFastToken(t *testing.T) {
 	}
 }
 
+// What tty1 says before the game stays up two seconds from the first frame that shows it, however
+// late it came, and Esc still stops the card meanwhile.
+func TestWhatTty1SaysStaysUpTwoSeconds(t *testing.T) {
+	said := func(context.Context) []string { return []string{"Your session ended, so breakshot plays as a guest."} }
+	a := newACard(t, CardConfig{Game: "breakshot", Form: Full, Token: said}, 80, 24)
+	a.answered(t, 0)
+	if err := a.update(1); err != nil {
+		t.Fatalf("the card ended before a frame showed what tty1 says: %v", err)
+	}
+	a.frame(1)
+	for _, s := range []float64{1.5, 2.99} {
+		if err := a.update(s); err != nil {
+			t.Fatalf("the card ended %.2f s in, %.2f s after it showed what tty1 says: %v", s, s-1, err)
+		}
+	}
+	a.frame(2.99)
+	if err := a.update(3); !errors.Is(err, engine.ErrQuit) || a.k.Stopped() {
+		t.Fatalf("wanted the card to end for its game two seconds after it showed what tty1 says, got %v", err)
+	}
+
+	a = newACard(t, CardConfig{Game: "breakshot", Form: Full, Token: said}, 80, 24)
+	a.answered(t, 0)
+	a.frame(0)
+	a.kb.Press(engine.KeyEscape)
+	if err := a.update(0.6); !errors.Is(err, engine.ErrQuit) || !a.k.Stopped() {
+		t.Errorf("Esc: wanted the card stopped while what tty1 says is up, got %v, stopped %v", err, a.k.Stopped())
+	}
+}
+
 // A card waits for a slow token for as long as it takes, and Esc ends it with nothing written and
 // no game to start.
 func TestACardWaitsOnASlowTokenAndEscStopsIt(t *testing.T) {

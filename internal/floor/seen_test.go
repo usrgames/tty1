@@ -199,3 +199,51 @@ func TestTheIntroIsSetOnYou(t *testing.T) {
 		}
 	}
 }
+
+// An intro setting floor.json cannot keep sets the cards' form all the same, by the same rule, for
+// as long as the floor is open.
+func TestAnIntroSetThatCannotBeKeptSetsTheCardsAllTheSame(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes anywhere")
+	}
+	tr := open(t, &house{list: three()}, t.TempDir(), 80, 24, True)
+	tr.listed(3)
+	played(tr.f.dir, day9, "v1")
+	if err := os.Chmod(tr.f.dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(tr.f.dir, 0o700) })
+	tr.to('6', "You", shows("Intro"))
+	tr.press(engine.KeyDown)
+	for _, step := range []struct {
+		k    engine.Key
+		form Form
+	}{{engine.KeyRight, Still}, {engine.KeyRight, Short}, {engine.KeyRight, Off}, {engine.KeyLeft, Short}} {
+		if tr.press(step.k); tr.f.form != step.form || load(tr.f.dir).Intro != "" {
+			t.Errorf("%v: wanted the cards' form %d with nothing kept, got %d and %+v", step.k, step.form, tr.f.form, load(tr.f.dir))
+		}
+	}
+	tr.f.slow = true
+	if tr.press(engine.KeyLeft); tr.f.form != Still {
+		t.Errorf("a slow terminal, still set: wanted the cards' form still, got %d", tr.f.form)
+	}
+	tr.f.slow, tr.f.word = false, "off"
+	if tr.press(engine.KeyRight); tr.f.form != Off {
+		t.Errorf("TTY1_INTRO=off, short set: wanted the cards' form off, got %d", tr.f.form)
+	}
+}
+
+// s on the Intro row takes a guest to the sign-in row, with the field ready.
+func TestSOnTheIntroRowGoesToTheSignIn(t *testing.T) {
+	tr := open(t, &house{list: three()}, t.TempDir(), 80, 24, True)
+	tr.listed(3)
+	tr.to('6', "You", shows("Intro"))
+	tr.press(engine.KeyDown)
+	if rows := tr.f.youRows(); rows[tr.f.youSel] != "intro" {
+		t.Fatalf("wanted the Intro row, got %q", rows[tr.f.youSel])
+	}
+	tr.press('s')
+	if rows := tr.f.youRows(); rows[tr.f.youSel] != "signin" || tr.f.field == nil {
+		t.Errorf("wanted the sign-in row with its field, got %q and field %v", rows[tr.f.youSel], tr.f.field != nil)
+	}
+}

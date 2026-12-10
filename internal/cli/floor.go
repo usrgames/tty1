@@ -36,6 +36,12 @@ const (
 	letGo     = "\x1b[?7h\x1b[?25h\x1b[?1049l"
 )
 
+// saveCursor and restoreCursor keep the cursor where a game left it across a let-go.
+const (
+	saveCursor    = "\x1b7"
+	restoreCursor = "\x1b8"
+)
+
 // slowAnswer is how long the terminal may take to answer the Probe before the floor opens in the
 // still form: the link to it is slow, and a reveal of scattered cells would come in late.
 const slowAnswer = 150 * time.Millisecond
@@ -59,11 +65,15 @@ func (a *App) Floor(ctx context.Context, screen engine.Config) int {
 	if in, ok := a.In.(*os.File); ok {
 		fd = int(in.Fd())
 	}
-	saved, terr := term.GetState(fd)
+	saved, _ := term.GetState(fd) // nil where there is no terminal
 
 	s := &asked{a: a}
 	c := a.floorConfig(colours)
-	c.Intro, c.Word, c.Slow = a.opening(colours, out)
+	var end syscall.Signal
+	c.Intro, c.Word, c.Slow, end = a.opening(colours, out)
+	if end != 0 {
+		return 128 + int(end) // as the signal would have ended tty1, with the terminal back as it was
+	}
 	c.Version, c.Glass = a.Version, out
 	f := floor.New(s, c)
 	defer f.Close()
@@ -79,14 +89,12 @@ func (a *App) Floor(ctx context.Context, screen engine.Config) int {
 			io.WriteString(out, syncEnd) // a Run ended before its first frame left the update on
 			return 0
 		}
-		a.hold(out, fd, f.Still())
-		end, status, err := a.child(ctx, game, s.granted(game))
+		h := a.hold(out, fd, saved, f.Still())
+		end, status, err := a.child(ctx, game, s.granted(game), h)
 		if err != nil {
 			io.WriteString(out, letGo)
 		}
-		if terr == nil {
-			_ = term.Restore(fd, saved) // the floor's Run starts from it, whether or not it took
-		}
+		h.release() // the floor's Run starts from it, whether or not it took
 		if end != 0 {
 			return 128 + int(end) // as the signal would have ended tty1
 		}
@@ -100,25 +108,36 @@ func (a *App) Floor(ctx context.Context, screen engine.Config) int {
 // opening is how the floor opens: off away from a terminal, and otherwise by TTY1_INTRO, what
 // floor.json keeps, the day, this version, NO_COLOR and how long the terminal takes to answer. It
 // also returns the word and the answer's slowness the floor reads the form again by, once the
-// You page changes the setting.
-func (a *App) opening(colours floor.Colours, out io.Writer) (floor.Form, string, bool) {
+// You page changes the setting, and the signal that came while the terminal was asked, if one did.
+func (a *App) opening(colours floor.Colours, out io.Writer) (floor.Form, string, bool, syscall.Signal) {
 	if !isTerminal(a.In) || !isTerminal(out) {
-		return floor.Off, "off", false // whatever the setting: there is no terminal to open on
+		return floor.Off, "off", false, 0 // whatever the setting: there is no terminal to open on
 	}
-	_, slow, _ := a.probe() // only its time is read here: Run asks the terminal its own questions
+	_, slow, _, end := a.probe() // only its time is read here: Run asks the terminal its own questions
 	word := a.env("TTY1_INTRO")
-	return floor.Opening(a.Shelf.Dir(), word, a.Now(), a.Version, colours == floor.None, slow), word, slow
+	return floor.Opening(a.Shelf.Dir(), word, a.Now(), a.Version, colours == floor.None, slow), word, slow, end
 }
 
 // probe asks the terminal what it can do, once, and says whether its answer was slow and
-// whether there was one.
-func (a *App) probe() (t engine.Terminal, slow, ok bool) {
+// whether there was one. The Probe holds the terminal raw while it waits, so a signal that would
+// end tty1 is caught until it has put the terminal back, and returned for tty1 to end as it would
+// have.
+func (a *App) probe() (t engine.Terminal, slow, ok bool, end syscall.Signal) {
 	if a.Probe == nil {
-		return engine.Terminal{}, false, false
+		return engine.Terminal{}, false, false, 0
 	}
+	caught := make(chan os.Signal, 1)
+	signal.Notify(caught, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(caught)
 	asked := time.Now()
 	t, err := a.Probe()
-	return t, time.Since(asked) > slowAnswer, err == nil
+	slow = time.Since(asked) > slowAnswer
+	select {
+	case s := <-caught:
+		return t, slow, false, s.(syscall.Signal)
+	default:
+		return t, slow, err == nil, 0
+	}
 }
 
 // isTerminal says whether r is a terminal.
@@ -127,13 +146,61 @@ func isTerminal(r any) bool {
 	return ok && term.IsTerminal(int(f.Fd()))
 }
 
+// held is the terminal tty1 holds raw for a game, from its card's still until the game starts.
+// The signals that end tty1 are caught across it: one that comes before the game starts ends
+// tty1 as it would have, instead of the game starting, and later ones are the game's.
+type held struct {
+	fd    int
+	saved *term.State // the modes the player had; nil where there is no terminal
+	sig   chan os.Signal
+}
+
 // hold puts a card's still back on the screen inside the synchronized update its last frame
-// began, raw so that nothing typed shows, and lets the terminal show it. The terminal is given
-// back as it was once the game has ended.
-func (a *App) hold(out io.Writer, fd int, still []byte) {
+// began, raw so that nothing typed shows, and lets the terminal show it. The signals are caught
+// from before the terminal is made raw.
+func (a *App) hold(out io.Writer, fd int, saved *term.State, still []byte) *held {
+	h := &held{fd: fd, saved: saved, sig: make(chan os.Signal, 4)}
+	signal.Notify(h.sig, os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
 	_, _ = term.MakeRaw(fd) // no terminal, nothing to hold raw
 	io.WriteString(out, holdGlass+string(still)+syncEnd)
+	return h
 }
+
+// release gives the terminal the modes the player had: the game starts on them, and the floor or
+// the shell has them after it.
+func (h *held) release() {
+	if h.saved != nil {
+		_ = term.Restore(h.fd, h.saved)
+	}
+}
+
+// ended takes every signal caught so far, and returns the first, if one came.
+func (h *held) ended() (end syscall.Signal) {
+	for {
+		select {
+		case s, ok := <-h.sig:
+			if !ok {
+				return end
+			}
+			if end == 0 {
+				end = s.(syscall.Signal)
+			}
+		default:
+			return end
+		}
+	}
+}
+
+// stop stops catching the signals. Once it returns, every signal caught before it is in sig, and
+// none comes after.
+func (h *held) stop() {
+	signal.Stop(h.sig)
+	close(h.sig)
+}
+
+// errHeld is a game that was not started: a signal came while its screen was held. It is never
+// printed: tty1 ends as the signal would have ended it.
+var errHeld = errors.New("A signal came before the game started.")
 
 // onCard starts a game named alone on a terminal as the floor does: its card holds the screen
 // until the game can start, then the game runs as tty1's child on the card's still, and tty1
@@ -152,7 +219,7 @@ func (a *App) onCard(ctx context.Context, t engine.Terminal, slow bool, name, pr
 	if in, ok := a.In.(*os.File); ok {
 		fd = int(in.Fd())
 	}
-	saved, terr := term.GetState(fd)
+	saved, _ := term.GetState(fd) // nil where there is no terminal
 	// No title and no reveal: the form says only whether the name warms in. Nothing is written.
 	form := floor.Opening(a.Shelf.Dir(), a.env("TTY1_INTRO"), a.Now(), a.Version, colours == floor.None, slow)
 	var g grant
@@ -175,20 +242,25 @@ func (a *App) onCard(ctx context.Context, t engine.Terminal, slow bool, name, pr
 		}
 		return 0 // the signal ctx was ended by was for the card, which it stopped
 	}
-	a.hold(a.Out, fd, card.Still())
-	// A signal passed on to the game is the game's to answer: tty1 ends as the game does.
-	_, status, err := a.childOf(ctx, name, program, nil, &g, false)
-	// A game that could not start, or ended badly, may not have let go of the screen tty1 held
-	// for it; one that ended well let go itself, and another let-go could move the cursor.
+	h := a.hold(a.Out, fd, saved, card.Still())
+	end, status, err := a.childOf(ctx, name, program, nil, &g, false, h)
+	// A game that could not start may not have let go of the screen tty1 held for it, nor one
+	// that ended badly. One that ended badly may have let go and said why: its cursor is kept
+	// across the let-go, which would put it back where the hold was, and the shell's prompt over
+	// those words. One that ended well let go itself, and a let-go could move the cursor.
 	// shortcut: a game that ends well without having taken the screen leaves it held, and none
 	// is known; if one is, tty1 lets go after every game and the cursor may move.
-	if err != nil || status > 0 {
-		io.WriteString(a.Out, letGo)
-	}
-	if terr == nil {
-		_ = term.Restore(fd, saved)
-	}
 	switch {
+	case err != nil:
+		io.WriteString(a.Out, letGo)
+	case status > 0:
+		io.WriteString(a.Out, saveCursor+letGo+restoreCursor)
+	}
+	h.release()
+	// A signal passed on to the game is the game's to answer: tty1 ends as the game does.
+	switch {
+	case errors.Is(err, errHeld):
+		return 128 + int(end) // as the signal would have ended tty1, with no game
 	case err != nil:
 		return a.status(err)
 	case status < 0:
@@ -199,59 +271,67 @@ func (a *App) onCard(ctx context.Context, t engine.Terminal, slow bool, name, pr
 
 // carded says whether a game named alone is started from its card: on a terminal of the floor's
 // least size, 60 by 16, at least. It returns what the Probe found, and whether it was slow.
-func (a *App) carded() (engine.Terminal, bool, bool) {
-	t, slow, ok := a.probe()
-	return t, slow, ok && t.IsTerminal && t.Width >= 60 && t.Height >= 16
+func (a *App) carded() (engine.Terminal, bool, bool, syscall.Signal) {
+	t, slow, ok, end := a.probe()
+	return t, slow, ok && t.IsTerminal && t.Width >= 60 && t.Height >= 16, end
 }
 
 // child starts a game from the floor and waits for it to end, with the token its card got.
-func (a *App) child(ctx context.Context, game string, g *grant) (syscall.Signal, int, error) {
+func (a *App) child(ctx context.Context, game string, g *grant, h *held) (syscall.Signal, int, error) {
 	program, ok := a.home(game)
 	if !ok {
+		h.stop()
 		return 0, 0, fmt.Errorf("%s is not home.", game)
 	}
-	return a.childOf(ctx, game, program, nil, g, true)
+	return a.childOf(ctx, game, program, nil, g, true, h)
 }
 
-// childOf starts a game as a child of tty1 and waits for it to end, told it was started from the
-// floor if it was. A SIGTERM or SIGHUP tty1 is sent meanwhile is passed on to the game and
-// returned once it has ended. It returns the game's exit status, minus the signal's number for a
-// game a signal ended, after which tty1 turns off what it left on; its error says why the game
-// could not start.
-func (a *App) childOf(ctx context.Context, game, program string, args []string, g *grant, fromFloor bool) (syscall.Signal, int, error) {
-	// The game has the terminal: a key that stops a program stops the game, and tty1 waits for it.
-	sig := make(chan os.Signal, 4)
-	signal.Notify(sig, os.Interrupt, syscall.SIGQUIT, syscall.SIGTERM, syscall.SIGHUP)
+// childOf starts a game as a child of tty1 on the screen h holds, and waits for it to end, told it
+// was started from the floor if it was. A SIGINT, SIGQUIT, SIGTERM or SIGHUP that came while the
+// screen was held starts no game: it is returned with errHeld. A SIGTERM or SIGHUP tty1 is sent
+// once the game runs is passed on to it and returned once it has ended. It returns the game's exit
+// status, minus the signal's number for a game a signal ended, after which tty1 turns off what it
+// left on; its error says why the game could not start. It stops catching the signals before it
+// returns.
+func (a *App) childOf(ctx context.Context, game, program string, args []string, g *grant, fromFloor bool, h *held) (syscall.Signal, int, error) {
 	var told syscall.Signal
+	started := false
 	pass, watched := make(chan os.Signal, 4), make(chan struct{})
-	go func() {
-		defer close(watched)
-		for s := range sig {
-			if s != syscall.SIGTERM && s != syscall.SIGHUP {
-				continue
-			}
-			told = s.(syscall.Signal)
-			select {
-			case pass <- s:
-			default: // the game has more than it can be waiting for, or has ended
-			}
-		}
-	}()
 	status := 0
 	b := *a
 	b.Exec = func(path string, args, env []string) error {
-		var err error
+		if told = h.ended(); told != 0 {
+			return errHeld
+		}
+		started = true
+		go func() {
+			defer close(watched)
+			// The game has the terminal: a key that stops a program stops the game, and tty1 waits
+			// for it.
+			for s := range h.sig {
+				if s != syscall.SIGTERM && s != syscall.SIGHUP {
+					continue
+				}
+				told = s.(syscall.Signal)
+				select {
+				case pass <- s:
+				default: // the game has more than it can be waiting for, or has ended
+				}
+			}
+		}()
 		if fromFloor {
 			env = append(env, "TTY1_FLOOR=1")
 		}
+		h.release() // the game starts on the terminal as the player had it: raw was tty1's, for the gap
+		var err error
 		status, err = a.Child(path, args, env, pass)
 		return err
 	}
 	err := b.start(ctx, game, program, args, g)
-	// Once Stop returns, every signal caught before it is in sig, and none comes after.
-	signal.Stop(sig)
-	close(sig)
-	<-watched
+	h.stop()
+	if started {
+		<-watched
+	}
 	if status < 0 {
 		io.WriteString(a.Out, leave+syncEnd) // a signal ended it before it could, maybe inside a frame
 	}

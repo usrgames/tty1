@@ -1457,9 +1457,9 @@ func (f *Floor) keyYou(k engine.Key, press bool) {
 		}
 		if i := slices.Index(introWords, f.introSet()) + d; i >= 0 && i < len(introWords) {
 			f.setting = introWords[i]
-			choose(f.dir, f.setting)
-			// The title and the reveal are over: what the setting changes now is the cards.
-			f.form = Opening(f.dir, f.word, f.now(), f.version, f.colours == None, f.slow)
+			// The title and the reveal are over: what the setting changes now is the cards, as it
+			// is here whether or not floor.json could keep it.
+			f.form = opening(f.word, choose(f.dir, f.setting), day(f.now()), f.version, f.colours == None, f.slow)
 		}
 	case engine.KeyEnter:
 		if !press || f.busy || rows[f.youSel] == "intro" {
@@ -1514,7 +1514,7 @@ func (f *Floor) signOut() {
 func (f *Floor) startSignIn() {
 	f.signFrom = f.page
 	f.setPage(pgYou, false)
-	f.signStep, f.code = 0, ""
+	f.signStep, f.code, f.youSel = 0, "", 0 // the field is on a guest's first row, the sign-in
 	f.focus("email", f.email)
 }
 

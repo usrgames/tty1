@@ -787,7 +787,11 @@ func (a *App) play(ctx context.Context, name string, args []string) int {
 	// A game named with arguments starts as tty1 run starts it: what it prints, its help or a bad
 	// flag, reaches the terminal as the player has it.
 	if len(args) == 0 {
-		if t, slow, ok := a.carded(); ok {
+		t, slow, ok, end := a.carded()
+		if end != 0 {
+			return 128 + int(end) // as the signal would have ended tty1, with the terminal back as it was
+		}
+		if ok {
 			return a.onCard(ctx, t, slow, name, program)
 		}
 	}
