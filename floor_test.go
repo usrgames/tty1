@@ -115,7 +115,7 @@ func TestTheTerminalIsRestoredAfterAGameIsKilled(t *testing.T) {
 		return strings.Contains(after, "\x1b[?1049h") && strings.Contains(after, "putt(6)")
 	})
 	// Before the floor came back, the game's screen was left and the cursor shown again.
-	if cut, _, _ := strings.Cut(p.shown()[at:], "\x1b[?1049h"); !strings.Contains(cut, "\x1b[?1049l") || !strings.Contains(cut, "\x1b[?25h") {
+	if cut, _, _ := strings.Cut(p.shown()[at:], "putt(6)"); !strings.Contains(cut, "\x1b[?1049l") || !strings.Contains(cut, "\x1b[?25h") {
 		t.Errorf("wanted the game's screen left and the cursor shown, got %q", cut)
 	}
 	p.master.WriteString("q")
@@ -167,13 +167,14 @@ func TestTty1AloneOffATerminalPrintsItsHelp(t *testing.T) {
 // was before tty1 once it has ended.
 func byNameOn(t *testing.T, script string, args ...string) (int, string) {
 	t.Helper()
-	return ptyRun(t, script, nil, append([]string{"putt"}, args...)...)
+	return ptyRun(t, script, "", nil, append([]string{"putt"}, args...)...)
 }
 
 // ptyRun runs tty1 with args on a terminal 80 by 24 that answers nothing, with putt home as the
-// script given, runs during while tty1 runs if it is not nil, and returns tty1's status and all
-// the terminal was sent. The terminal is as it was before tty1 once it has ended.
-func ptyRun(t *testing.T, script string, during func(tty1 *os.Process, shown func() string), args ...string) (int, string) {
+// script given, after the shell line first if it is not empty, runs during while tty1 runs if it is
+// not nil, and returns tty1's status and all the terminal was sent. The terminal is as it was
+// before tty1 once it has ended.
+func ptyRun(t *testing.T, script, first string, during func(tty1 *os.Process, shown func() string), args ...string) (int, string) {
 	t.Helper()
 	master, slave := openPty(t)
 	fd := int(slave.Fd())
@@ -195,6 +196,9 @@ func ptyRun(t *testing.T, script string, during func(tty1 *os.Process, shown fun
 	}
 	shown := collect(master)
 	cmd := tty1(append([]string{"TTY1_HOME=" + home}, nowhere...), args...)
+	if first != "" { // the shell execs tty1 in its place, so that its process is tty1's
+		cmd.Path, cmd.Args = "/bin/sh", append([]string{"/bin/sh", "-c", first + `; exec "$0" "$@"`}, cmd.Args...)
+	}
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -244,6 +248,19 @@ func TestAGameByNameOnATerminalEndsAsItDid(t *testing.T) {
 	}
 }
 
+// tty1 started with SIGHUP ignored, as under nohup, leaves it ignored: a hang-up as it asks the
+// terminal does not end it, and the game it starts has it ignored too.
+func TestAHangUpIgnoredStaysIgnored(t *testing.T) {
+	survived := filepath.Join(t.TempDir(), "survived")
+	status, shown := ptyRun(t, "kill -HUP $$; touch "+survived, "trap '' HUP", func(tty1 *os.Process, shown func() string) {
+		waitFor(t, "the terminal asked", func() bool { return strings.Contains(shown(), "\x1b[c") })
+		tty1.Signal(syscall.SIGHUP)
+	}, "putt")
+	if _, err := os.Stat(survived); status != 0 || err != nil {
+		t.Errorf("wanted tty1 and its game through their hang-ups, got status %d, the game through %v, and %q", status, err == nil, shown)
+	}
+}
+
 // A signal that comes while tty1 asks the terminal what it can do, before the floor or a game's
 // card, ends tty1 as it would have, once the terminal is back as the question found it: nothing
 // drawn and no game started.
@@ -254,7 +271,7 @@ func TestASignalAsTty1AsksTheTerminalEndsIt(t *testing.T) {
 	}{{syscall.SIGTERM, nil}, {syscall.SIGHUP, nil}, {syscall.SIGINT, nil}, {syscall.SIGHUP, []string{"putt"}}, {syscall.SIGTERM, []string{"putt"}}} {
 		what := "tty1 " + strings.Join(c.args, " ") + ", " + c.sent.String()
 		marked := filepath.Join(t.TempDir(), "started")
-		status, shown := ptyRun(t, "touch "+marked, func(tty1 *os.Process, shown func() string) {
+		status, shown := ptyRun(t, "touch "+marked, "", func(tty1 *os.Process, shown func() string) {
 			waitFor(t, "the terminal asked", func() bool { return strings.Contains(shown(), "\x1b[c") })
 			tty1.Signal(c.sent)
 		}, c.args...)

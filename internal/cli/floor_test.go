@@ -197,7 +197,8 @@ func TestTheFloorAtThreeSizes(t *testing.T) {
 
 // Enter starts the game faced as a child of tty1, told it was started from the floor, and the
 // floor opens again when it ends, however it ended: a game that could not start says why, as one
-// that ended with an error says so, and after one a signal ended tty1 turns off what it left on.
+// that ended with an error says so, and after one a signal ended, or one that ended with an error,
+// tty1 turns off what it left on.
 func TestAGameIsPlayedFromTheFloorAndTheFloorComesBack(t *testing.T) {
 	w := newWorld(t)
 	onTheFloor(t, w)
@@ -256,8 +257,8 @@ func TestAGameIsPlayedFromTheFloorAndTheFloorComesBack(t *testing.T) {
 			t.Errorf("wanted %q on the floor", line)
 		}
 	}
-	if n := strings.Count(w.out.String(), leave); n != 1 {
-		t.Errorf("wanted the game's modes turned off after the one game a signal ended, sent %d times", n)
+	if n := strings.Count(w.out.String(), leaveAfterWords); n != 2 {
+		t.Errorf("wanted the game's modes turned off after the game a signal ended and the one that ended with 2, sent %d times", n)
 	}
 	var lit struct {
 		Day string
@@ -1233,9 +1234,9 @@ func TestAGameByNameOnATerminalGoesThroughItsCard(t *testing.T) {
 	if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "TTY1_FLOOR=") }) {
 		t.Errorf("wanted the game not told it came from the floor, got %q", env)
 	}
-	// A game that ended badly is let go of: the screen, the cursor and the wrapping given back,
-	// with the cursor kept where the game left it.
-	if !strings.HasPrefix(strings.Split(out, "<game>")[1], letGoAfterWords) || !lastAfter(out, "\x1b[?1049l", "\x1b[?1049h") || !lastAfter(out, "\x1b[?25h", "\x1b[?25l") || !lastAfter(out, "\x1b[?7h", "\x1b[?7l") {
+	// A game that ended badly is let go of: what it left on turned off, and the screen, the cursor
+	// and the wrapping given back, with the cursor kept where the game left it.
+	if !strings.HasPrefix(strings.Split(out, "<game>")[1], leaveAfterWords) || !lastAfter(out, "\x1b[?1049l", "\x1b[?1049h") || !lastAfter(out, "\x1b[?25h", "\x1b[?25l") || !lastAfter(out, "\x1b[?7h", "\x1b[?7l") {
 		t.Errorf("wanted the terminal let go of after a game that ended with status 3, got %q", strings.Split(out, "<game>")[1])
 	}
 	data, _ := os.ReadFile(filepath.Join(w.app.Shelf.Dir(), "floor.json"))
@@ -1291,11 +1292,11 @@ func TestAGameByNameEndsAsItsGameDoes(t *testing.T) {
 		after  string // what tty1 writes once the game has ended
 	}{
 		{"well", 0, nil, false, 0, ""},
-		// Inside one update: the alternate screen entered, then let go of.
-		{"badly", 1, nil, false, 1, "\x1b[?2026h\x1b[?1049h\x1b[?7h\x1b[?25h\x1b[?1049l\x1b[?2026l"},
-		{"by a signal", -int(syscall.SIGTERM), nil, false, 128 + int(syscall.SIGTERM), leave + syncEnd},
+		// Inside one update: the alternate screen entered, then what the game left on turned off.
+		{"badly", 1, nil, false, 1, "\x1b[?2026h\x1b[?1049h" + leave + "\x1b[?2026l"},
+		{"by a signal", -int(syscall.SIGTERM), nil, false, 128 + int(syscall.SIGTERM), "\x1b[?2026h\x1b[?1049h" + leave + "\x1b[?2026l"},
 		{"not started", 0, errors.New("exec format error"), false, 1, letGo},
-		{"a SIGTERM passed on", 7, nil, true, 7, "\x1b[?2026h\x1b[?1049h\x1b[?7h\x1b[?25h\x1b[?1049l\x1b[?2026l"},
+		{"a SIGTERM passed on", 7, nil, true, 7, "\x1b[?2026h\x1b[?1049h" + leave + "\x1b[?2026l"},
 	} {
 		playing := make(chan struct{})
 		w, term, _ := byName(t, func(_ string, _, _ []string, signals <-chan os.Signal) (int, error) {
