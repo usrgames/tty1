@@ -765,7 +765,10 @@ func (a *App) updateSelf(ctx context.Context) error {
 		err = os.Chmod(beside.Name(), 0o755)
 	}
 	if err == nil && !a.runs(ctx, beside.Name(), m.Version) {
-		return fmt.Errorf("tty1 %s does not run on this machine, so tty1 left itself as it is.", newest)
+		// Stopped while it ran, as by Ctrl-C, it was not found wanting: tty1 was stopped.
+		if err = ctx.Err(); err == nil {
+			return fmt.Errorf("tty1 %s does not run on this machine, so tty1 left itself as it is.", newest)
+		}
 	}
 	if err == nil {
 		err = os.Rename(beside.Name(), a.Self)
@@ -786,6 +789,7 @@ func (a *App) runs(ctx context.Context, path, version string) bool {
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, "--version")
 	cmd.Env = a.Environ
+	cmd.WaitDelay = time.Second // a process it left behind holding its output does not hold tty1
 	said, err := cmd.Output()
 	return err == nil && slices.Contains(strings.Fields(string(said)), version)
 }
