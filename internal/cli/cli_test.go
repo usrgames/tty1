@@ -465,14 +465,23 @@ func TestTty1ReplacesItselfWholeOrNotAtAll(t *testing.T) {
 		}
 		return string(b)
 	}
+	// A tty1 that says its version when asked for it alone, and fails otherwise. It also needs what
+	// tty1's environment holds for the system's loader, as a build for glibc does under nix-ld.
+	saying := func(version string) string {
+		return "#!/bin/sh\ntest \"$*\" = --version && test \"$NIX_LD\" = /the/loader && echo tty1 " + version + "\n"
+	}
 	// tty1's archive as the release workflow packs it: the folder itself, then the licence, the
 	// notices, the program and its manual page. Only the program is kept.
+	archive := func(program string) []byte {
+		return pack(t, entry{name: "./", kind: tar.TypeDir}, entry{name: "./LICENSE", body: "MIT\n"}, entry{name: "./NOTICES", body: "glonk.dev\n"},
+			entry{name: "./tty1", body: program}, entry{name: "./tty1.1", body: ".TH TTY1 1\n"})
+	}
 	newer := func(w *world, version string, r rel) {
 		if r.archive == nil {
-			r.archive = pack(t, entry{name: "./", kind: tar.TypeDir}, entry{name: "./LICENSE", body: "MIT\n"}, entry{name: "./NOTICES", body: "glonk.dev\n"},
-				entry{name: "./tty1", body: "tty1 " + version}, entry{name: "./tty1.1", body: ".TH TTY1 1\n"})
+			r.archive = archive(saying(version))
 		}
 		w.publish("tty1", version, r)
+		w.app.Environ = []string{"NIX_LD=/the/loader"}
 	}
 
 	w := newWorld(t)
@@ -484,8 +493,9 @@ func TestTty1ReplacesItselfWholeOrNotAtAll(t *testing.T) {
 	if status, out, _ := w.run("update"); status != 0 || !strings.Contains(out, "tty1 v1.0.0 is current") || read(w) != "the tty1 that is running" {
 		t.Errorf("with the same release out: wanted it left alone and said to be current, got %d: %s", status, out)
 	}
+	// A new tty1 that runs here and says the version its release names is moved in.
 	newer(w, "v1.1.0", rel{})
-	if status, out, errs := w.run("update"); status != 0 || !strings.Contains(out, "tty1 is now v1.1.0, up from v1.0.0") || read(w) != "tty1 v1.1.0" {
+	if status, out, errs := w.run("update"); status != 0 || !strings.Contains(out, "tty1 is now v1.1.0, up from v1.0.0") || read(w) != saying("v1.1.0") {
 		t.Fatalf("with a newer release out: wanted it replaced, got %d: %s%s and %q", status, out, errs, read(w))
 	}
 	if info, _ := os.Stat(w.app.Self); info.Mode().Perm() != 0o755 {
@@ -513,6 +523,19 @@ func TestTty1ReplacesItselfWholeOrNotAtAll(t *testing.T) {
 			os.Chmod(filepath.Dir(w.app.Self), 0o555)
 			t.Cleanup(func() { os.Chmod(filepath.Dir(w.app.Self), 0o755) })
 		}, 1, "left itself as it is"},
+		// The new tty1 is run before it is moved in, and kept out unless it runs and says its
+		// version. One whose loader this machine lacks cannot start, as one built for glibc on a
+		// system without it.
+		{"a new tty1 that cannot start here", func(w *world) { newer(w, "v2.0.0", rel{archive: archive("#!/no/such/loader\n")}) }, 1, "does not run on this machine"},
+		{"a new tty1 that fails", func(w *world) {
+			newer(w, "v2.0.0", rel{archive: archive("#!/bin/sh\necho tty1 v2.0.0\nexit 1\n")})
+		}, 1, "does not run on this machine"},
+		{"a new tty1 that says no version", func(w *world) { newer(w, "v2.0.0", rel{archive: archive("#!/bin/sh\necho tty1\n")}) }, 1, "does not run on this machine"},
+		{"a new tty1 that says another version", func(w *world) { newer(w, "v2.0.0", rel{archive: archive(saying("v1.9.0"))}) }, 1, "does not run on this machine"},
+		// Stopped at 10 seconds; its answer would come at 12.
+		{"a new tty1 that answers too late", func(w *world) {
+			newer(w, "v2.0.0", rel{archive: archive("#!/bin/sh\n/bin/sleep 12\necho tty1 v2.0.0\n")})
+		}, 1, "does not run on this machine"},
 	} {
 		if tt.what == "a folder tty1 may not write in" && os.Geteuid() == 0 {
 			continue // root may write anywhere, so there is no such folder to try
@@ -525,6 +548,9 @@ func TestTty1ReplacesItselfWholeOrNotAtAll(t *testing.T) {
 		}
 		if got := read(w); got != "the tty1 that is running" {
 			t.Errorf("%s: wanted the running tty1 untouched, got %q", tt.what, got)
+		}
+		if left, _ := os.ReadDir(filepath.Dir(w.app.Self)); len(left) != 1 {
+			t.Errorf("%s: wanted nothing left beside tty1, got %d entries in its folder", tt.what, len(left))
 		}
 		w.clean()
 	}

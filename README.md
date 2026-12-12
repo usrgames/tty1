@@ -49,7 +49,7 @@ The archive holds `tty1`, its `LICENSE`, its manual page, `tty1.1`, and `NOTICES
 - **It does not go back.** A "newest" release that is older than the one installed is refused, since that is what a release put back by someone else looks like. So is one older than the release the site's list of games names, on a first install as on an update. If the list cannot be read, the install goes ahead and says it could not check.
 - **A game is brought home only if the list names it.** `tty1 rustwake` and `tty1 run rustwake` bring a game that is not installed home before they start it, and only a game the site's list of games names: a word the list does not name downloads nothing, and with no list nothing new is brought home.
 - **The list of games is not trusted.** It says what to offer, and how old a release may be at least. Whatever it says, `tty1` installs only what the studio signed under that exact name. A row of the list leads only to a program the list also gives; one that names another is left out, and `tty1 ls` says which.
-- **`tty1` replaces itself only if a release built it.** Built with `go install`, it says to update the same way.
+- **`tty1` replaces itself only if a release built it.** Built with `go install`, it says to update the same way. It runs the new `tty1` once, asking its version, before it moves it in, and if the new one does not run on this machine, the old one stays as it was.
 
 ## Signing in
 

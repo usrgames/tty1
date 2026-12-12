@@ -387,8 +387,9 @@ When
 .B tty1 update
 replaces
 .B tty1
-itself, it writes the new program beside the old one and moves it over in
-one step.
+itself, it writes the new program beside the old one, runs it once to ask
+its version, and only then moves it over in one step.
+If the new program does not run on this machine, the old one stays as it was.
 .SH ENVIRONMENT
 .TP
 .B TTY1_HOME

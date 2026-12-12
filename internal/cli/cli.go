@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -712,8 +713,8 @@ func (a *App) update(ctx context.Context, rest []string) int {
 }
 
 // updateSelf replaces the running tty1 with its newest release. The new program is checked and
-// unpacked like a game, written out beside the old one, and moved over it in one step: at no
-// moment is there half a tty1.
+// unpacked like a game, written out beside the old one, run once to see that it starts, and moved
+// over it in one step: at no moment is there half a tty1.
 func (a *App) updateSelf(ctx context.Context) error {
 	if !a.Released {
 		// The command on a line of its own, whole, so that it can be copied as it is.
@@ -763,6 +764,9 @@ func (a *App) updateSelf(ctx context.Context) error {
 	if err == nil {
 		err = os.Chmod(beside.Name(), 0o755)
 	}
+	if err == nil && !a.runs(ctx, beside.Name(), m.Version) {
+		return fmt.Errorf("tty1 %s does not run on this machine, so tty1 left itself as it is.", newest)
+	}
 	if err == nil {
 		err = os.Rename(beside.Name(), a.Self)
 	}
@@ -771,6 +775,19 @@ func (a *App) updateSelf(ctx context.Context) error {
 	}
 	fmt.Fprintf(a.Out, "tty1 is now %s, up from %s.\n", newest, current)
 	return nil
+}
+
+// runs says whether the program at path starts on this machine within 10 seconds and says it is
+// tty1 at version, asked only that. A release this machine cannot run, such as one built for a C
+// library it lacks, would otherwise replace a tty1 that runs with none, and none to update with.
+// It is given tty1's own environment, as it will be: what the system's loader reads is in it.
+func (a *App) runs(ctx context.Context, path, version string) bool {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "--version")
+	cmd.Env = a.Environ
+	said, err := cmd.Output()
+	return err == nil && slices.Contains(strings.Fields(string(said)), version)
 }
 
 // play starts a game by its name alone, as tty1 run does. It is the way in that tty1 NAME takes
