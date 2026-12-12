@@ -235,7 +235,8 @@ func TestTty1ReplacesItselfThroughNothingThatLiesBesideIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		leave(t, w.app.Self, victim)
-		w.publish("tty1", "v1.1.0", rel{archive: pack(t, entry{name: "./tty1", body: "tty1 v1.1.0"})})
+		const program = "#!/bin/sh\necho tty1 v1.1.0\n" // runs, as a new tty1 must before it is moved in
+		w.publish("tty1", "v1.1.0", rel{archive: pack(t, entry{name: "./tty1", body: program})})
 		if status, _, errs := w.run("update"); status != 0 {
 			t.Fatalf("%s: wanted the update done, got %d: %s", what, status, errs)
 		}
@@ -246,7 +247,7 @@ func TestTty1ReplacesItselfThroughNothingThatLiesBesideIt(t *testing.T) {
 		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o755 {
 			t.Errorf("%s: wanted tty1 a plain program of mode 755, got %v, %v", what, info, err)
 		}
-		if got, _ := os.ReadFile(w.app.Self); string(got) != "tty1 v1.1.0" {
+		if got, _ := os.ReadFile(w.app.Self); string(got) != program {
 			t.Errorf("%s: wanted the new tty1 in place, got %q", what, got)
 		}
 		left, _ := os.ReadDir(filepath.Dir(w.app.Self))
