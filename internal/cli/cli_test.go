@@ -532,9 +532,14 @@ func TestTty1ReplacesItselfWholeOrNotAtAll(t *testing.T) {
 		}, 1, "does not run on this machine"},
 		{"a new tty1 that says no version", func(w *world) { newer(w, "v2.0.0", rel{archive: archive("#!/bin/sh\necho tty1\n")}) }, 1, "does not run on this machine"},
 		{"a new tty1 that says another version", func(w *world) { newer(w, "v2.0.0", rel{archive: archive(saying("v1.9.0"))}) }, 1, "does not run on this machine"},
-		// Stopped at 10 seconds; its answer would come at 12.
+		// The version is a word of its own: v2.0.0 is not said by a tty1 that says v2.0.0-rc1.
+		{"a new tty1 that says a version that begins with it", func(w *world) {
+			newer(w, "v2.0.0", rel{archive: archive(saying("v2.0.0-rc1"))})
+		}, 1, "does not run on this machine"},
+		// Stopped at 10 seconds; its answer would come at 30, from a shell whose sleep, left
+		// behind, holds its output until then. tty1 waits a second for that output, not 20.
 		{"a new tty1 that answers too late", func(w *world) {
-			newer(w, "v2.0.0", rel{archive: archive("#!/bin/sh\n/bin/sleep 12\necho tty1 v2.0.0\n")})
+			newer(w, "v2.0.0", rel{archive: archive("#!/bin/sh\n/bin/sleep 30\necho tty1 v2.0.0\n")})
 		}, 1, "does not run on this machine"},
 	} {
 		if tt.what == "a folder tty1 may not write in" && os.Geteuid() == 0 {
@@ -542,7 +547,11 @@ func TestTty1ReplacesItselfWholeOrNotAtAll(t *testing.T) {
 		}
 		w := newWorld(t)
 		tt.arrange(w)
+		start := time.Now()
 		status, out, errs := w.run("update")
+		if took := time.Since(start); took > 20*time.Second {
+			t.Errorf("%s: wanted the update over soon after the new tty1's 10 seconds, took %v", tt.what, took)
+		}
 		if status != tt.status || !strings.Contains(unfit(out+errs), tt.says) {
 			t.Errorf("%s: wanted status %d saying %q, got %d: %s%s", tt.what, tt.status, tt.says, status, out, errs)
 		}
@@ -554,6 +563,37 @@ func TestTty1ReplacesItselfWholeOrNotAtAll(t *testing.T) {
 		}
 		w.clean()
 	}
+
+	// Stopped while the new tty1 runs, as by Ctrl-C, tty1 says it was stopped, not that the new
+	// one does not run, and leaves itself as it is. The new one marks when it has started.
+	w = newWorld(t)
+	mark := filepath.Join(t.TempDir(), "started")
+	newer(w, "v2.0.0", rel{archive: archive("#!/bin/sh\n: > \"$MARK\"\nexec /bin/sleep 30\n")})
+	w.app.Environ = []string{"MARK=" + mark}
+	ctx, stop := context.WithCancel(context.Background())
+	go func() {
+		for deadline := time.Now().Add(9 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, err := os.Stat(mark); err == nil {
+				break
+			}
+		}
+		stop()
+	}()
+	status := w.app.Run(ctx, []string{"update"})
+	stop()
+	if said := unfit(w.out.String() + w.err.String()); status != 1 || !strings.Contains(said, "left itself as it is: context canceled") || strings.Contains(said, "does not run") {
+		t.Errorf("stopped while the new tty1 ran: wanted status 1 saying tty1 was stopped, got %d: %s", status, said)
+	}
+	if _, err := os.Stat(mark); err != nil {
+		t.Errorf("stopped while the new tty1 ran: it never started: %v", err)
+	}
+	if got := read(w); got != "the tty1 that is running" {
+		t.Errorf("stopped while the new tty1 ran: wanted the running tty1 untouched, got %q", got)
+	}
+	if left, _ := os.ReadDir(filepath.Dir(w.app.Self)); len(left) != 1 {
+		t.Errorf("stopped while the new tty1 ran: wanted nothing left beside tty1, got %d entries in its folder", len(left))
+	}
+	w.clean()
 }
 
 func TestTheCommandLineIsUnderstoodOrSaidNotToBe(t *testing.T) {
