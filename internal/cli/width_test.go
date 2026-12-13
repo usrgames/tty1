@@ -59,7 +59,7 @@ var longest = map[string]string{
 	// the counter
 	"shows": "★", "price": "1500", "state": "  yours, in use", "kind": "title", "what": "The corner pocket title",
 	"question": "Type " + strings.Repeat("h", 16) + " to go on:",
-	"usage":    usage,
+	"usage":    usage, "short": short,
 	// what package words says, given the longest of what it is given
 	"words.SigningAt(a.Relay)":                              words.SigningAt("https://relay.usr.games"),
 	"words.SignedIn(signed.Handle)":                         words.SignedIn(strings.Repeat("h", 16)),
@@ -107,7 +107,7 @@ var unmeasured = []struct{ file, call, why string }{
 // in this package writes, rendered with the longest real value of each of its parts. An error is
 // measured as tty1 prints it, through printed.
 func TestEveryLineFits(t *testing.T) {
-	for _, line := range strings.Split(usage, "\n") {
+	for _, line := range strings.Split(usage+short, "\n") {
 		if n := utf8.RuneCountInString(line); n > width {
 			t.Errorf("the help's line %q is %d columns", line, n)
 		}

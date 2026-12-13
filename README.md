@@ -10,6 +10,8 @@ tty1 install rustwake   # bring a game home without starting it
 tty1 update             # bring everything up to date, tty1 included
 tty1 doctor             # say what this terminal can do
 tty1 man rustwake       # a game's manual page, or tty1's own with no name
+tty1 help               # the commands to start with
+tty1 help all           # every command
 ```
 
 `tty1` alone, in a terminal, opens the floor: a wall of the games to walk with the arrows or `h` `j` `k` `l`, the one you face in its own colours and its picture. Enter plays it, bringing it home or up to date first, and the floor comes back when the game ends. `+` and `-` choose one to three columns, `?` shows the keys, and `q` quits. Signed in, the wall also shows today's best, yours and your stamps. `Tab` and `Shift+Tab` step the floor's pages, and `1` to `6` go to one: Games, the wall; Today, your day on one sheet; Boards, today's best of each game beside its picture; Card, this week's card; Prizes, the counter; and You, your profile, your plan, the sound and signing out. `Esc` goes back a step, and then to Games. A guest signs in on You, or with `S` from any page, as `tty1 login` signs in. The title and the floor make their sounds. `M` turns them off, or on again, from any page, as the Sound row on the You page does; in a field it is typed. Over SSH, and on Linux with no sound server, there are none. Off a terminal, `tty1` alone prints its help.

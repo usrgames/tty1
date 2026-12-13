@@ -125,16 +125,32 @@ A release is checked against the studio's signature
 before anything of it is unpacked.
 `
 
+// short is the help shown first: the five commands a new player needs, each line as usage has it,
+// and where the rest is. A test holds it to usage. tty1 help all prints usage.
+const short = `  tty1                    open the floor: walk the games and play them
+  tty1 NAME [...]         play a game, bringing it home first if need be
+  tty1 ls                 list the games
+  tty1 login              sign in to the arcade, with a code mailed to you
+  tty1 update [NAME]      bring everything up to date, or one game
+
+tty1 help all shows every command, and tty1 man shows the manual page.
+`
+
 // Run does what the command line asks and returns the status to exit with: 0 when it was done,
 // 1 when it could not be, 2 when the command line was not understood.
 func (a *App) Run(ctx context.Context, args []string) int {
 	if len(args) == 0 {
-		fmt.Fprint(a.Out, usage)
+		fmt.Fprint(a.Out, short)
 		return 0
 	}
 	switch cmd, rest := args[0], args[1:]; cmd {
 	case "help", "-h", "--help":
-		fmt.Fprint(a.Out, usage)
+		// Anything else after it is passed over, as every tty1 before this one passed over all.
+		if len(rest) == 1 && rest[0] == "all" {
+			fmt.Fprint(a.Out, usage)
+		} else {
+			fmt.Fprint(a.Out, short)
+		}
 		return 0
 	case "version", "--version":
 		fmt.Fprintln(a.Out, "tty1", a.Version)

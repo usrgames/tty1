@@ -111,7 +111,7 @@ func TestManShowsAnInstalledGamesPage(t *testing.T) {
 	if asked != 0 {
 		t.Errorf("wanted nothing asked of the network, got %d requests", asked)
 	}
-	if _, out, _ := w.run("help"); !strings.Contains(out, "tty1 man [NAME]") {
+	if _, out, _ := w.run("help", "all"); !strings.Contains(out, "tty1 man [NAME]") {
 		t.Errorf("wanted the help to list man, got:\n%s", out)
 	}
 }

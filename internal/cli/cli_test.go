@@ -598,10 +598,13 @@ func TestTty1ReplacesItselfWholeOrNotAtAll(t *testing.T) {
 
 func TestTheCommandLineIsUnderstoodOrSaidNotToBe(t *testing.T) {
 	w := newWorld(t)
-	for _, args := range [][]string{nil, {"help"}, {"-h"}, {"--help"}} {
-		if status, out, _ := w.run(args...); status != 0 || !strings.Contains(out, "tty1 install NAME") {
-			t.Errorf("%v: wanted the help, got %d: %s", args, status, out)
+	for _, args := range [][]string{nil, {"help"}, {"-h"}, {"--help"}, {"help", "more"}} {
+		if status, out, _ := w.run(args...); status != 0 || out != short {
+			t.Errorf("%v: wanted the short help, got %d: %s", args, status, out)
 		}
+	}
+	if status, out, _ := w.run("help", "all"); status != 0 || out != usage {
+		t.Errorf("help all: wanted the full help, got %d: %s", status, out)
 	}
 	for _, args := range [][]string{{"--version"}, {"version"}} {
 		if status, out, _ := w.run(args...); status != 0 || out != "tty1 v1.0.0\n" {
@@ -615,6 +618,28 @@ func TestTheCommandLineIsUnderstoodOrSaidNotToBe(t *testing.T) {
 	}
 	if _, _, errs := w.run("--frobnicate"); errs != "tty1 does not know \"--frobnicate\".\ntty1 help shows what it can do.\n" {
 		t.Errorf("a word that is no name: %q", errs)
+	}
+}
+
+// The short help is the five commands a new player needs, in this order, each line word for word
+// as the full help has it, then a blank line and where the full help and the manual page are.
+func TestTheShortHelpIsFiveLinesOfTheFullOne(t *testing.T) {
+	got := strings.Split(strings.TrimSuffix(short, "\n"), "\n")
+	if len(got) != 7 {
+		t.Fatalf("wanted five commands, a blank line and the pointer, got %d lines:\n%s", len(got), short)
+	}
+	full := strings.Split(usage, "\n")
+	for i, want := range []string{"tty1", "tty1 NAME [...]", "tty1 ls", "tty1 login", "tty1 update [NAME]"} {
+		line := got[i]
+		if command, _, _ := strings.Cut(strings.TrimSpace(line), "  "); !strings.HasPrefix(line, "  tty1") || command != want {
+			t.Errorf("line %d: wanted `%s`, got %q", i+1, want, line)
+		}
+		if !slices.Contains(full, line) {
+			t.Errorf("line %d, %q, is not a line of the full help as it is written there", i+1, line)
+		}
+	}
+	if got[5] != "" || !strings.Contains(got[6], "tty1 help all") || !strings.Contains(got[6], "tty1 man") {
+		t.Errorf("wanted a blank line, then where the full help and the manual page are, got %q", got[5:])
 	}
 }
 

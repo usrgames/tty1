@@ -152,13 +152,17 @@ func TestASignalToTty1EndsTheGameAndTty1(t *testing.T) {
 	}
 }
 
-// Off a terminal, tty1 alone prints its help, as it always did.
+// Off a terminal, tty1 alone prints its help, as it always did: the short one, as tty1 help does.
 func TestTty1AloneOffATerminalPrintsItsHelp(t *testing.T) {
+	help, err := tty1(nil, "help").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
 	cmd := tty1(append([]string{"TTY1_HOME=" + t.TempDir()}, nowhere...))
 	var out bytes.Buffer
 	cmd.Stdin, cmd.Stdout = strings.NewReader(""), &out
-	if err := cmd.Run(); err != nil || !strings.HasPrefix(out.String(), "tty1 is the usr.games launcher") {
-		t.Errorf("tty1 off a terminal = %v %q, want its help", err, out.String())
+	if err := cmd.Run(); err != nil || out.String() != string(help) || !strings.HasPrefix(out.String(), "  tty1 ") {
+		t.Errorf("tty1 off a terminal = %v %q, want its help, %q", err, out.String(), help)
 	}
 }
 
