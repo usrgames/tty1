@@ -118,7 +118,7 @@ keeps them current, and starts them.
   tty1 redeem KIND NAME   trade tickets for a prize
   tty1 use KIND NAME      use a prize of yours, or the kind's default
   tty1 plan [TEXT]        show or set your plan, one line others see
-  tty1 help               show this
+  tty1 help [all]         show the commands to start with, or every one
   tty1 --version          say which tty1 this is
 
 A release is checked against the studio's signature
