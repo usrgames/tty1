@@ -21,11 +21,11 @@ func standInCat(t *testing.T) string {
 	return dir
 }
 
-// The manual page and the help are two accounts of one program, so a command in one is in the
+// The manual page and the full help are two accounts of one program, so a command in one is in the
 // other. The page also says where tty1 writes, what it reads from the environment, and what its
 // exit statuses mean: a page that lost one of those is caught here.
 func TestThePageNamesEveryCommandTheHelpNames(t *testing.T) {
-	help, err := tty1(nil, "help").Output()
+	help, err := tty1(nil, "help", "all").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,6 +76,10 @@ func TestThePageNamesEveryCommandTheHelpNames(t *testing.T) {
 	}
 	if commands < 8 {
 		t.Fatalf("found only %d commands in the help, which this test reads line by line: has its layout changed?", commands)
+	}
+	// The short help points at tty1 help all, which is not a line of the full help.
+	if !strings.Contains(synopsis, ".B tty1 help\n.RB [ all ]\n") || !strings.Contains(description, `.BR "tty1 help " [ all ]`) {
+		t.Error("the short help points at `tty1 help all`, and the page's synopsis or description does not name it")
 	}
 	for _, want := range []string{
 		".SH FILES", "~/.local/share/tty1/games/", "~/.local/share/tty1/staging/", "~/.local/share/tty1/man/tty1.1", "~/.local/share/tty1/session.json",

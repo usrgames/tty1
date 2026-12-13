@@ -87,7 +87,7 @@ func TestDoctorFailsOnlyWhereAGameCouldNotRun(t *testing.T) {
 	if status, _, errs := w.run("doctor", "rustwake"); status != 2 || asked != 0 || !strings.Contains(errs, "takes nothing after it") {
 		t.Errorf("doctor with a word after it: wanted status 2 and the terminal left alone, got %d after %d questions: %s", status, asked, errs)
 	}
-	if _, out, _ := w.run("help"); !strings.Contains(out, "tty1 doctor") {
+	if _, out, _ := w.run("help", "all"); !strings.Contains(out, "tty1 doctor") {
 		t.Errorf("wanted the help to list doctor, got:\n%s", out)
 	}
 }
