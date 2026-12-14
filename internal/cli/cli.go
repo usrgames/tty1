@@ -909,7 +909,14 @@ func (a *App) ready(ctx context.Context, name string) (string, error) {
 	}
 	// Brought home in silence but for the download: the game starts next, which says the rest.
 	if err := a.bring(ctx, name, false, io.Discard, games, all, nil); err != nil {
-		return "", err
+		if !home || ctx.Err() != nil {
+			return "", err
+		}
+		// The list moved it into a program of its own that could not come home: the list is not
+		// trusted to stop a game that is home, so the row starts it, as it did before the move.
+		fmt.Fprintln(a.Err, printed(err))
+		fmt.Fprintf(a.Err, "The copy of %s already here starts instead.\n", name)
+		return program, nil
 	}
 	// The list named it and it is home now, with its rows kept beside its program.
 	program, _ = a.home(name)

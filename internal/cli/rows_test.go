@@ -422,8 +422,8 @@ func TestWithNoListAGameKeptAsARowStartsItsProgram(t *testing.T) {
 }
 
 // From the floor too: merryround's copy does not make putt's tile ready, so Enter brings putt's own
-// program home, which is then the floor's one putt. One that cannot come home says why, and
-// merryround's copy is not started in its place.
+// program home, which is then the floor's one putt. One whose own program cannot come home starts
+// merryround's copy, as tty1 putt does.
 func TestAGameMovedOutOfAProgramComesHomeAsItsOwnFromTheFloor(t *testing.T) {
 	w := moved(t, puttMoved)
 	wk := w.floor(80, 24)
@@ -451,9 +451,39 @@ func TestAGameMovedOutOfAProgramComesHomeAsItsOwnFromTheFloor(t *testing.T) {
 	wk = w.floor(80, 24)
 	wk.listed(w, 2)
 	wk.press(engine.KeyEnter)
-	wk.until("the reason", func(s string) bool { return strings.Contains(s, "putt has no release yet") })
-	if wk.f.Play() != "" {
-		t.Errorf("wanted nothing started, got %q", wk.f.Play())
+	wk.until("a start", func(string) bool { return wk.f.Play() != "" })
+	if program, _ := w.app.home("putt"); wk.f.Play() != "putt" || program != "merryround" {
+		t.Errorf("wanted putt started with merryround, got %q with %q", wk.f.Play(), program)
+	}
+}
+
+// The list is not trusted to stop a game that is home: when it gives putt as a program of its own
+// that cannot come home, tty1 putt says why and starts merryround's copy, as before the move.
+func TestAMovedGameWhoseProgramCannotComeStartsTheCopyHere(t *testing.T) {
+	for _, c := range []struct {
+		why, list, said string
+	}{
+		{"no release", puttMoved, "putt has no release yet, so there is nothing to bring home."},
+		{"a list ahead of the release", strings.Replace(puttMoved, `"v0.7.0"`, `"v9.9.9"`, 1),
+			"The newest release of putt is v0.7.0, older than the v9.9.9 the list of games names: tty1 does not go back, and left it as it is."},
+	} {
+		for _, args := range [][]string{{"putt"}, {"run", "putt"}} {
+			w := moved(t, c.list)
+			if c.why == "no release" {
+				for path := range w.files {
+					if strings.HasPrefix(path, "/usrgames/putt.6/") {
+						delete(w.files, path)
+					}
+				}
+			}
+			want := c.said + " The copy of putt already here starts instead."
+			if status, out, errs := w.run(args...); status != 0 || out != "merryround v0.1.0 putt\n" || unfit(errs) != unfit(want+"\n") {
+				t.Errorf("%s: %v = %d %q %q, want merryround opened at putt, after\n%s", c.why, args, status, out, errs, want)
+			}
+			if _, ok := w.app.Shelf.Version("putt"); ok {
+				t.Errorf("%s: %v brought putt's own program home", c.why, args)
+			}
+		}
 	}
 }
 

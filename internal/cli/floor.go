@@ -741,9 +741,10 @@ func (s *asked) Bring(ctx context.Context, game string, progress func(done, of i
 	b := *s.a
 	b.Out, b.Err, b.progress = io.Discard, io.Discard, progress
 	if err := b.bring(ctx, game, false, io.Discard, games, all, nil); err != nil {
-		// A game home that could not be brought up to date still plays, as tty1 NAME starts it.
+		// A game home that could not be brought up to date still plays, as tty1 NAME starts it,
+		// and so does one the list moved into a program of its own that could not come home.
 		// Esc is the floor's: it starts nothing once the bringing was stopped.
-		if _, home := s.a.listedHome(game, games); home {
+		if _, home := s.a.home(game); home {
 			return nil
 		}
 		return errors.New(printed(err))
