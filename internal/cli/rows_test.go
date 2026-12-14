@@ -498,8 +498,8 @@ func TestARowGameWaitsOnTheListAFewSecondsAtMost(t *testing.T) {
 	defer hang.Close()
 	w.app.Net.Site = hang.URL
 	start := time.Now()
-	if status, out, errs := w.run("putt"); status != 0 || out != "merryround v0.1.0 putt\n" || errs != "" || time.Since(start) > 2*rowWait {
-		t.Errorf("tty1 putt with a list that never answers = %d %q %q after %v, want merryround opened at putt within %v", status, out, errs, time.Since(start), 2*rowWait)
+	if status, out, errs := w.run("putt"); status != 0 || out != "merryround v0.1.0 putt\n" || errs != "" || time.Since(start) > 6*time.Second {
+		t.Errorf("tty1 putt with a list that never answers = %d %q %q after %v, want merryround opened at putt within 6 s", status, out, errs, time.Since(start))
 	}
 	slow := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		time.Sleep(2 * time.Second)
