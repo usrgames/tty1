@@ -380,7 +380,8 @@ type asked struct {
 	seat    int            // counts the sessions Player has read, so a change goes under its own
 	games   []fetch.Game   // the list, as Listed last read it
 	all     []fetch.Row
-	known   bool   // whether Listed has read the list yet
+	known   bool   // whether Listed's read of the list has ended, read or not
+	unread  error  // why it was not, if it was not
 	ticket  string // what a right code gave an email with no account, to pick a handle with
 
 	asks    int    // counts the tokens asked for, so that only the newest is kept
@@ -412,12 +413,12 @@ func (s *asked) Home() []floor.Row {
 // Listed returns the lines ls prints, as rows: the list's, then the games home it does not give.
 func (s *asked) Listed(ctx context.Context) ([]floor.Row, error) {
 	games, all, err := s.a.games(ctx)
+	s.mu.Lock()
+	s.games, s.all, s.known, s.unread = games, all, true, err
+	s.mu.Unlock()
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	s.games, s.all, s.known = games, all, true
-	s.mu.Unlock()
 	versions := map[string]string{}
 	for _, g := range games {
 		versions[g.Name] = g.Version
@@ -737,17 +738,19 @@ func (s *asked) Scores(ctx context.Context, game string) (arcade.Board, error) {
 	return b, s.ended(session.Token, err)
 }
 
-// Bring brings a game home as tty1 install does, against the list Listed read; before Listed has
-// read one, it starts a game home as another program's row as tty1 NAME does.
+// Bring brings a game home as tty1 install does, against the list Listed read, or with none if it
+// could not read one; before Listed's read has ended, it starts a game home as another program's
+// row as tty1 NAME does.
 func (s *asked) Bring(ctx context.Context, game string, progress func(done, of int64)) error {
 	s.mu.Lock()
-	games, all, known := s.games, s.all, s.known
+	games, all, known, unread := s.games, s.all, s.known, s.unread
 	s.mu.Unlock()
 	b := *s.a
 	b.Out, b.Err, b.progress = io.Discard, io.Discard, progress
 	var err error
 	if known {
-		err = b.bring(ctx, game, false, io.Discard, games, all, nil)
+		// With no list, as the shelf says: the rows kept beside a program stay as they are.
+		err = b.bring(ctx, game, false, io.Discard, games, all, unread)
 	} else {
 		// Before the list has come, only a game home as another program's row is not ready: the
 		// list is asked of it as tty1 NAME asks, and no longer.

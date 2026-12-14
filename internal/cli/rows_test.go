@@ -588,3 +588,37 @@ func TestWithNoSiteARowGameStartsFromTheFloor(t *testing.T) {
 		t.Errorf("wanted putt started with merryround, got %q with %q", wk.f.Play(), program)
 	}
 }
+
+// Once the floor's read of the list has failed, Enter on a game home as another program's row
+// starts it by its row at once: the list is not asked again, and the rows kept stay as they were.
+func TestAfterTheListFailedARowGameStartsAtOnce(t *testing.T) {
+	w := moved(t, withPutt)
+	var mu sync.Mutex
+	reads := 0
+	site := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/etc/games.json" {
+			mu.Lock()
+			reads++
+			mu.Unlock()
+		}
+		rw.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer site.Close()
+	w.app.Net.Site = site.URL
+	wk := w.floor(80, 24)
+	wk.until("the list failed", func(s string) bool { return strings.Contains(s, "The arcade did not answer.") })
+	wk.press(engine.KeyEnter)
+	start := time.Now()
+	wk.until("a start", func(string) bool { return wk.f.Play() != "" })
+	if program, _ := w.app.home("putt"); wk.f.Play() != "putt" || program != "merryround" || time.Since(start) > 2*time.Second {
+		t.Errorf("wanted putt started with merryround at once, got %q with %q after %v", wk.f.Play(), program, time.Since(start))
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if reads != 1 {
+		t.Errorf("the list was read %d times, want once", reads)
+	}
+	if rows, _ := os.ReadFile(filepath.Join(w.app.Shelf.Dir(), "games", "merryround", "rows.json")); string(rows) != `["putt"]` {
+		t.Errorf("the rows kept beside merryround = %s", rows)
+	}
+}
