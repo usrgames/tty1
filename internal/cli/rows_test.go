@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -499,5 +500,24 @@ func TestARowTheListKeepsStartsWithNothingFetched(t *testing.T) {
 		if len(asked) != 0 {
 			t.Errorf("%v asked the releases for %v", args, asked)
 		}
+	}
+}
+
+// Stopped while it waits on the list, as by Ctrl-C, tty1 starts nothing and says nothing was done.
+func TestAStopDuringTheListWaitStartsNothing(t *testing.T) {
+	for _, args := range [][]string{{"putt"}, {"putt", "-mute"}, {"run", "putt"}} {
+		w := moved(t, puttMoved)
+		hang := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			<-r.Context().Done()
+		}))
+		w.app.Net.Site = hang.URL
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(300*time.Millisecond, cancel)
+		w.out.Reset()
+		w.err.Reset()
+		if status := w.app.Run(ctx, args); status != 1 || w.out.String() != "" || w.err.String() != "Nothing was done.\n" {
+			t.Errorf("%v stopped during the list wait = %d %q %q, want nothing started", args, status, w.out.String(), w.err.String())
+		}
+		hang.Close()
 	}
 }
