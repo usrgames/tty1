@@ -380,6 +380,7 @@ type asked struct {
 	seat    int            // counts the sessions Player has read, so a change goes under its own
 	games   []fetch.Game   // the list, as Listed last read it
 	all     []fetch.Row
+	known   bool   // whether Listed has read the list yet
 	ticket  string // what a right code gave an email with no account, to pick a handle with
 
 	asks    int    // counts the tokens asked for, so that only the newest is kept
@@ -398,7 +399,10 @@ func (s *asked) Home() []floor.Row {
 		}
 		for _, name := range names {
 			if fetch.Name(name) && !slices.ContainsFunc(rows, func(r floor.Row) bool { return r.Name == name }) {
-				rows = append(rows, floor.Row{Name: name, Ready: true})
+				// A game home only as another program's row may have moved into a program of its
+				// own: it is not ready until the list says, which Bring asks if Enter comes first.
+				home, _ := s.a.home(name)
+				rows = append(rows, floor.Row{Name: name, Ready: home == name})
 			}
 		}
 	}
@@ -412,7 +416,7 @@ func (s *asked) Listed(ctx context.Context) ([]floor.Row, error) {
 		return nil, err
 	}
 	s.mu.Lock()
-	s.games, s.all = games, all
+	s.games, s.all, s.known = games, all, true
 	s.mu.Unlock()
 	versions := map[string]string{}
 	for _, g := range games {
@@ -733,14 +737,23 @@ func (s *asked) Scores(ctx context.Context, game string) (arcade.Board, error) {
 	return b, s.ended(session.Token, err)
 }
 
-// Bring brings a game home as tty1 install does, against the list Listed read.
+// Bring brings a game home as tty1 install does, against the list Listed read; before Listed has
+// read one, it starts a game home as another program's row as tty1 NAME does.
 func (s *asked) Bring(ctx context.Context, game string, progress func(done, of int64)) error {
 	s.mu.Lock()
-	games, all := s.games, s.all
+	games, all, known := s.games, s.all, s.known
 	s.mu.Unlock()
 	b := *s.a
 	b.Out, b.Err, b.progress = io.Discard, io.Discard, progress
-	if err := b.bring(ctx, game, false, io.Discard, games, all, nil); err != nil {
+	var err error
+	if known {
+		err = b.bring(ctx, game, false, io.Discard, games, all, nil)
+	} else {
+		// Before the list has come, only a game home as another program's row is not ready: the
+		// list is asked of it as tty1 NAME asks, and no longer.
+		_, err = b.ready(ctx, game)
+	}
+	if err != nil {
 		// A game home that could not be brought up to date still plays, as tty1 NAME starts it,
 		// and so does one the list moved into a program of its own that could not come home.
 		// Esc is the floor's: it starts nothing once the bringing was stopped.
