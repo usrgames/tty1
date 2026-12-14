@@ -506,6 +506,22 @@ func (a *App) home(name string) (string, bool) {
 	return a.Shelf.Row(name)
 }
 
+// listedHome returns the installed program a game's name starts as home does, but as the list
+// says: a game the list gives as a program of its own starts that program alone, whatever rows the
+// shelf kept, so that a game moved out of a program never starts the program's old copy.
+func (a *App) listedHome(name string, games []fetch.Game) (string, bool) {
+	program, ok := a.home(name)
+	if ok && program != name && gives(games, name) {
+		return "", false
+	}
+	return program, ok
+}
+
+// gives reports whether the list gives a game as a program of its own.
+func gives(games []fetch.Game, name string) bool {
+	return slices.ContainsFunc(games, func(g fetch.Game) bool { return g.Name == name })
+}
+
 // state says in a few words whether a program's games are home, and whether a newer release is
 // out. It names no version: a game of a program's has the program's, which each of its rows
 // would repeat.
@@ -568,9 +584,10 @@ func (a *App) bring(ctx context.Context, name string, mustHave bool, said io.Wri
 		return err
 	}
 	rows, _ := usable(games, all)
-	// The list says which program holds a game; with no list, the rows on the shelf say.
+	// The list says which program holds a game, and a game it gives is its own program, whatever
+	// the shelf held; with no list, the rows on the shelf say.
 	program := name
-	if _, ok := a.Shelf.Program(name); !ok {
+	if _, ok := a.Shelf.Program(name); !ok && !gives(games, name) {
 		if p, ok := a.Shelf.Row(name); ok {
 			program = p
 		}
@@ -856,20 +873,25 @@ type noList struct{ error }
 
 // ready returns the installed program that starts a game, bringing it home first if it is not.
 // Only a game the site's list names is brought home, so a word nothing names downloads nothing;
-// with no list, nothing is brought home.
+// with no list, nothing is brought home. A game home only as a row of another program is asked of
+// the list first, which may give it as a program of its own now; with no list, the row starts it.
 func (a *App) ready(ctx context.Context, name string) (string, error) {
 	if err := refused(name); err != nil {
 		return "", notAGame{err}
 	}
-	if program, ok := a.home(name); ok {
+	program, home := a.home(name)
+	if home && program == name {
 		return program, nil
 	}
 	games, all, err := a.games(ctx)
-	if err != nil {
+	switch {
+	case home && (err != nil || !gives(games, name)):
+		return program, nil
+	case err != nil:
 		return "", noList{fmt.Errorf("The list of games could not be read, so %s was not brought home: %w.", name, err)}
 	}
 	rows, _ := usable(games, all)
-	if !slices.ContainsFunc(games, func(g fetch.Game) bool { return g.Name == name }) && !slices.ContainsFunc(rows, func(r fetch.Row) bool { return r.Name == name }) {
+	if !gives(games, name) && !slices.ContainsFunc(rows, func(r fetch.Row) bool { return r.Name == name }) {
 		return "", notAGame{fmt.Errorf("%q is not the name of a game. tty1 ls lists them.", name)}
 	}
 	// Brought home in silence but for the download: the game starts next, which says the rest.
@@ -877,7 +899,7 @@ func (a *App) ready(ctx context.Context, name string) (string, error) {
 		return "", err
 	}
 	// The list named it and it is home now, with its rows kept beside its program.
-	program, _ := a.home(name)
+	program, _ = a.home(name)
 	return program, nil
 }
 

@@ -12,6 +12,8 @@ import (
 	"sync"
 	"testing"
 
+	"glonk.dev/engine"
+
 	"usr.games/tty1/internal/fetch"
 )
 
@@ -350,5 +352,105 @@ func TestRowsAreKeptBesideTheirProgram(t *testing.T) {
 	}
 	if _, out, _ := w.run("run", "round"); out != "merryround v0.2.0 round\n" {
 		t.Errorf("run round = %q", out)
+	}
+}
+
+// puttMoved is the list once putt has moved out of merryround into a program of its own, released
+// as v0.7.0, with a row of its own as the site writes it; merryround still holds ringroll.
+const puttMoved = `{"schema": 1,
+	"games": [
+		{"name": "merryround", "players": "1p", "blurb": "Small games.", "version": "v0.1.0"},
+		{"name": "putt", "players": "1p", "blurb": "Minigolf, nine holes.", "version": "v0.7.0"}],
+	"rows": [
+		{"name": "putt", "program": "putt", "players": "1p", "blurb": "Minigolf, nine holes."},
+		{"name": "ringroll", "program": "merryround", "players": "2p", "blurb": "Nine balls up a lane into the rings."}]}`
+
+// puttMovedNoRow gives putt as a program of its own and no row of it, as a list without rows does.
+const puttMovedNoRow = `{"schema": 1, "games": [{"name": "merryround", "version": "v0.1.0"}, {"name": "putt", "version": "v0.7.0"}]}`
+
+// moved is a world whose shelf holds merryround from when the list gave putt as its row, and whose
+// list is now the one given, which gives putt as a program of its own.
+func moved(t *testing.T, list string) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.files["/etc/games.json"] = []byte(withPutt)
+	merryround(t, w, "v0.1.0")
+	if status, out, errs := w.run("install", "putt"); status != 0 {
+		t.Fatalf("install putt as merryround's = %d %s%s", status, out, errs)
+	}
+	w.files["/etc/games.json"] = []byte(list)
+	w.publish("putt", "v0.7.0", rel{})
+	return w
+}
+
+// A game the list gives as a program of its own is that program, whatever the shelf held: its name
+// brings its own program home and starts it, never the old copy merryround holds. Once home, it
+// starts as its own with no list.
+func TestAGameMovedOutOfAProgramIsBroughtAsItsOwn(t *testing.T) {
+	for _, list := range []string{puttMoved, puttMovedNoRow} {
+		for _, args := range [][]string{{"putt"}, {"run", "putt"}} {
+			w := moved(t, list)
+			if status, out, errs := w.run(args...); status != 0 || out != "putt v0.7.0 \n" || errs != "Bringing putt home...\n" {
+				t.Errorf("%v = %d %q %q, want putt's own program brought home and started", args, status, out, errs)
+			}
+			if v, ok := w.app.Shelf.Version("putt"); !ok || v != "v0.7.0" {
+				t.Errorf("%v: wanted putt v0.7.0 home, got %q %v", args, v, ok)
+			}
+			delete(w.files, "/etc/games.json")
+			if status, out, errs := w.run(args...); status != 0 || out != "putt v0.7.0 \n" || errs != "" {
+				t.Errorf("%v with no list once home = %d %q %q, want putt's own program", args, status, out, errs)
+			}
+		}
+	}
+}
+
+// With no list the shelf decides, as it always has: a game kept as a row of a program starts the
+// program, and nothing is downloaded.
+func TestWithNoListAGameKeptAsARowStartsItsProgram(t *testing.T) {
+	for _, args := range [][]string{{"putt"}, {"run", "putt"}} {
+		w := moved(t, puttMoved)
+		delete(w.files, "/etc/games.json")
+		if status, out, errs := w.run(args...); status != 0 || out != "merryround v0.1.0 putt\n" || errs != "" {
+			t.Errorf("%v with no list = %d %q %q, want merryround opened at putt", args, status, out, errs)
+		}
+		if _, ok := w.app.Shelf.Version("putt"); ok {
+			t.Errorf("%v with no list brought putt's own program home", args)
+		}
+	}
+}
+
+// From the floor too: merryround's copy does not make putt's tile ready, so Enter brings putt's own
+// program home, which is then the floor's one putt. One that cannot come home says why, and
+// merryround's copy is not started in its place.
+func TestAGameMovedOutOfAProgramComesHomeAsItsOwnFromTheFloor(t *testing.T) {
+	w := moved(t, puttMoved)
+	wk := w.floor(80, 24)
+	wk.listed(w, 2)
+	wk.press(engine.KeyEnter)
+	wk.until("putt home", func(string) bool { return wk.f.Play() != "" })
+	if v, ok := w.app.Shelf.Version("putt"); wk.f.Play() != "putt" || !ok || v != "v0.7.0" {
+		t.Errorf("wanted putt v0.7.0 brought home and started, got %q at %q %v", wk.f.Play(), v, ok)
+	}
+	// The program the floor starts a game with.
+	if program, _ := w.app.home("putt"); program != "putt" {
+		t.Errorf("the floor would start putt with %q", program)
+	}
+	if rows := (&asked{a: w.app}).Home(); len(rows) != 1 || rows[0].Name != "putt" {
+		t.Errorf("wanted putt home once on the floor, got %+v", rows)
+	}
+	w.clean()
+
+	w = moved(t, puttMoved)
+	for path := range w.files {
+		if strings.HasPrefix(path, "/usrgames/putt.6/") {
+			delete(w.files, path)
+		}
+	}
+	wk = w.floor(80, 24)
+	wk.listed(w, 2)
+	wk.press(engine.KeyEnter)
+	wk.until("the reason", func(s string) bool { return strings.Contains(s, "putt has no release yet") })
+	if wk.f.Play() != "" {
+		t.Errorf("wanted nothing started, got %q", wk.f.Play())
 	}
 }
