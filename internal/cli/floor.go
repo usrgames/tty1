@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -386,7 +387,8 @@ type asked struct {
 	grantOf string
 }
 
-// Home returns the games installed, each row of a program that has rows.
+// Home returns the games installed, each row of a program that has rows, and each once: a game
+// moved out of a program is home as its own program while the old one's rows still name it.
 func (s *asked) Home() []floor.Row {
 	var rows []floor.Row
 	for _, program := range s.a.installed() {
@@ -395,7 +397,7 @@ func (s *asked) Home() []floor.Row {
 			names = []string{program}
 		}
 		for _, name := range names {
-			if fetch.Name(name) {
+			if fetch.Name(name) && !slices.ContainsFunc(rows, func(r floor.Row) bool { return r.Name == name }) {
 				rows = append(rows, floor.Row{Name: name, Ready: true})
 			}
 		}
@@ -428,7 +430,7 @@ func (s *asked) Listed(ctx context.Context) ([]floor.Row, error) {
 		if r.Listed {
 			r.Players, r.Blurb = Clean(l.Players), Clean(l.Blurb)
 		}
-		if program, ok := s.a.home(l.Name); ok {
+		if program, ok := s.a.listedHome(l.Name, games); ok {
 			r.Ready = s.a.current(program, versions[program])
 		}
 		rows = append(rows, r)
@@ -741,7 +743,7 @@ func (s *asked) Bring(ctx context.Context, game string, progress func(done, of i
 	if err := b.bring(ctx, game, false, io.Discard, games, all, nil); err != nil {
 		// A game home that could not be brought up to date still plays, as tty1 NAME starts it.
 		// Esc is the floor's: it starts nothing once the bringing was stopped.
-		if _, home := s.a.home(game); home {
+		if _, home := s.a.listedHome(game, games); home {
 			return nil
 		}
 		return errors.New(printed(err))
