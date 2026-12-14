@@ -551,3 +551,40 @@ func TestAStopDuringTheListWaitStartsNothing(t *testing.T) {
 		hang.Close()
 	}
 }
+
+// Enter on the floor before the list has come does not start merryround's copy of a game the list
+// moved: the game asks the list first, as tty1 putt does, and comes home as its own program.
+func TestEnterBeforeTheListAsksItOfARowGame(t *testing.T) {
+	w := moved(t, puttMoved)
+	slow := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/etc/games.json" {
+			time.Sleep(2 * time.Second)
+			rw.Write([]byte(puttMoved))
+			return
+		}
+		http.NotFound(rw, r)
+	}))
+	defer slow.Close()
+	w.app.Net.Site = slow.URL
+	wk := w.floor(80, 24)
+	wk.until("the floor", func(s string) bool { return strings.Contains(s, "putt(6)") })
+	wk.press(engine.KeyEnter)
+	wk.until("a start", func(string) bool { return wk.f.Play() != "" })
+	program, _ := w.app.home("putt")
+	if v, ok := w.app.Shelf.Version("putt"); wk.f.Play() != "putt" || program != "putt" || !ok || v != "v0.7.0" {
+		t.Errorf("wanted putt v0.7.0 brought home and started, got %q with %q, putt at %q %v", wk.f.Play(), program, v, ok)
+	}
+}
+
+// With no site, a game home as another program's row still starts from the floor, by its row.
+func TestWithNoSiteARowGameStartsFromTheFloor(t *testing.T) {
+	w := moved(t, withPutt)
+	w.app.Net.Site = "http://127.0.0.1:9"
+	wk := w.floor(80, 24)
+	wk.until("the floor", func(s string) bool { return strings.Contains(s, "putt(6)") })
+	wk.press(engine.KeyEnter)
+	wk.until("a start", func(string) bool { return wk.f.Play() != "" })
+	if program, _ := w.app.home("putt"); wk.f.Play() != "putt" || program != "merryround" {
+		t.Errorf("wanted putt started with merryround, got %q with %q", wk.f.Play(), program)
+	}
+}
