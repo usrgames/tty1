@@ -41,6 +41,7 @@ const (
 var keys = [][2]string{
 	{"Arrows, h j k l", "choose a game"},
 	{"Enter", "play it"},
+	{"F", "mark or unmark a favourite"},
 	{"Tab, Shift+Tab", "change page"},
 	{"1 to 6", "a page"},
 	{"+ -", "zoom"},
@@ -200,6 +201,9 @@ type Floor struct {
 	said         string // what went wrong, until a key
 	help         bool
 
+	fav   []string // the games marked as favourites, which F changes
+	first []string // the favourites as the floor opened, which come first on the wall
+
 	moveAt, slideAt, slideFrom float64
 
 	bringing string // the game being brought home
@@ -300,6 +304,7 @@ func New(t Tty1, c Config) *Floor {
 	s := load(c.Dir)
 	f.setting = s.Intro
 	f.speaker, f.mute = c.Speaker, s.Sound == "off"
+	f.first, f.fav = s.Fav, slices.Clone(s.Fav)
 	f.wake()
 	f.setRows(t.Home(), s)
 	f.sit()
@@ -417,8 +422,23 @@ func (f *Floor) lighten() {
 }
 
 // setRows shows rows, keeping the game faced and what is known of each game already shown. A
-// listed game whose kept picture is of another release, or which has none, has one fetched.
+// listed game whose kept picture is of another release, or which has none, has one fetched. The
+// favourites the floor opened with come first, A to Z, then the rest in the list's order: marked
+// since, a game moves at the next launch, never under the cursor.
 func (f *Floor) setRows(rows []Row, s state) {
+	rows = slices.Clone(rows)
+	slices.SortStableFunc(rows, func(a, b Row) int {
+		af, bf := slices.Contains(f.first, a.Name), slices.Contains(f.first, b.Name)
+		switch {
+		case af && bf:
+			return strings.Compare(a.Name, b.Name)
+		case af:
+			return -1
+		case bf:
+			return 1
+		}
+		return 0
+	})
 	faced := ""
 	if f.sel < len(f.tiles) {
 		faced = f.tiles[f.sel].Name
@@ -551,17 +571,23 @@ func (f *Floor) listed(rows []Row, err error) {
 	}
 	s := load(f.dir)
 	f.setRows(rows, s)
+	// A favourite the list no longer gives is dropped: only the list tells which games are gone.
+	had := len(f.fav)
+	f.fav = slices.DeleteFunc(f.fav, func(name string) bool {
+		return !slices.ContainsFunc(rows, func(r Row) bool { return r.Name == name })
+	})
+	s.Fav = f.fav
 	var fresh []string
 	for _, r := range rows {
 		if r.Listed && !slices.Contains(s.Shown, r.Name) {
 			fresh = append(fresh, r.Name)
 		}
 	}
-	if len(fresh) == 0 {
+	if len(fresh) == 0 && len(f.fav) == had {
 		return
 	}
 	// The first time, every game is new: none is singled out.
-	if s.Shown != nil {
+	if len(fresh) > 0 && s.Shown != nil {
 		f.news = fresh[0]
 	}
 	s.Shown = append(s.Shown, fresh...)
@@ -822,6 +848,25 @@ func (f *Floor) enterPlay() {
 	if len(f.tiles) > 0 {
 		f.enter()
 	}
+}
+
+// favour marks the game faced as a favourite, or unmarks it, and keeps that in floor.json. The
+// wall keeps its order until the next launch, so nothing moves under the cursor. As with the
+// sound, a write that fails is ignored, and the mark holds while the floor is open.
+func (f *Floor) favour() {
+	if len(f.tiles) == 0 {
+		return
+	}
+	name := f.tiles[f.sel].Name
+	if i := slices.Index(f.fav, name); i >= 0 {
+		f.fav = slices.Delete(f.fav, i, i+1)
+	} else {
+		f.fav = append(f.fav, name)
+	}
+	s := load(f.dir)
+	s.Fav = f.fav
+	_ = s.save(f.dir)
+	f.cue("step")
 }
 
 // enter opens the card of the game faced, and if the game is not home and current, brings it

@@ -2,6 +2,7 @@ package floor
 
 import (
 	"math"
+	"slices"
 
 	"glonk.dev/engine"
 )
@@ -288,7 +289,11 @@ func (f *Floor) tileWords(fb *engine.FrameBuffer, l lay, r rect, i int, far floa
 	if f.lit[g.Name] {
 		name = plain
 	}
-	sayIn(x, y, g.Name+"(6)", name)
+	label := g.Name + "(6)"
+	if slices.Contains(f.fav, g.Name) {
+		label += "*" // one cell, so that a name of nine letters and its stamps fill a column of 16
+	}
+	sayIn(x, y, label, name)
 	// A guest's wall shows no scores or stamps: they are a signed-in player's day, and forgotten
 	// with the player.
 	day := f.warm(g.dayAt)
