@@ -612,11 +612,11 @@ func TestTheCommandLineIsUnderstoodOrSaidNotToBe(t *testing.T) {
 		}
 	}
 	for _, args := range [][]string{{"ls", "more"}, {"install"}, {"install", "a", "b"}, {"update", "a", "b"}, {"run"}, {"--frobnicate"}} {
-		if status, out, errs := w.run(args...); status != 2 || out != "" || !strings.Contains(errs, "tty1 help") {
+		if status, out, errs := w.run(args...); status != 2 || out != "" || !strings.HasSuffix(errs, "\ntty1 help all shows what it can do.\n") {
 			t.Errorf("%v: wanted status 2 and a pointer to the help, got %d: %s%s", args, status, out, errs)
 		}
 	}
-	if _, _, errs := w.run("--frobnicate"); errs != "tty1 does not know \"--frobnicate\".\ntty1 help shows what it can do.\n" {
+	if _, _, errs := w.run("--frobnicate"); errs != "tty1 does not know \"--frobnicate\".\ntty1 help all shows what it can do.\n" {
 		t.Errorf("a word that is no name: %q", errs)
 	}
 }
@@ -702,10 +702,10 @@ func TestAWordThatNamesNoGameBringsNothingHome(t *testing.T) {
 		status int
 		errs   string
 	}{
-		{[]string{"lss"}, 2, "tty1 does not know \"lss\".\ntty1 help shows what it can do.\n"},
-		{[]string{"putt"}, 2, "tty1 does not know \"putt\".\ntty1 help shows what it can do.\n"},
-		{[]string{"arcade"}, 2, "tty1 does not know \"arcade\".\ntty1 help shows what it can do.\n"},
-		{[]string{"tty1"}, 2, "tty1 does not know \"tty1\".\ntty1 help shows what it can do.\n"},
+		{[]string{"lss"}, 2, "tty1 does not know \"lss\".\ntty1 help all shows what it can do.\n"},
+		{[]string{"putt"}, 2, "tty1 does not know \"putt\".\ntty1 help all shows what it can do.\n"},
+		{[]string{"arcade"}, 2, "tty1 does not know \"arcade\".\ntty1 help all shows what it can do.\n"},
+		{[]string{"tty1"}, 2, "tty1 does not know \"tty1\".\ntty1 help all shows what it can do.\n"},
 		{[]string{"run", "lss"}, 1, "\"lss\" is not the name of a game. tty1 ls lists them.\n"},
 		{[]string{"run", "putt"}, 1, "\"putt\" is not the name of a game. tty1 ls lists them.\n"},
 		{[]string{"run", "arcade"}, 1, "arcade is not a game. tty1 update keeps tty1 itself current.\n"},
@@ -728,8 +728,8 @@ func TestAWordThatNamesNoGameBringsNothingHome(t *testing.T) {
 		status int
 		errs   string
 	}{
-		{[]string{"lss"}, 2, "tty1 does not know \"lss\": the list of games could not be read.\ntty1 help shows what it can do.\n"},
-		{[]string{"rustwake", "--fast"}, 2, "tty1 does not know \"rustwake\": the list of games could not be read.\ntty1 help shows what it can do.\n"},
+		{[]string{"lss"}, 2, "tty1 does not know \"lss\": the list of games could not be read.\ntty1 help all shows what it can do.\n"},
+		{[]string{"rustwake", "--fast"}, 2, "tty1 does not know \"rustwake\": the list of games could not be read.\ntty1 help all shows what it can do.\n"},
 		{[]string{"run", "rustwake"}, 1, "The list of games could not be read, so rustwake was not brought home: 127.0.0.1:9 could not be reached: "},
 	} {
 		status, out, errs := w.run(tt.args...)
