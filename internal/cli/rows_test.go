@@ -480,3 +480,24 @@ func TestARowGameWaitsOnTheListAFewSecondsAtMost(t *testing.T) {
 		t.Errorf("tty1 putt with a list that answers in 2 s = %d %q %q, want putt's own program", status, out, errs)
 	}
 }
+
+// A game the list still gives as a row of the program home starts that program, and nothing is
+// asked of the releases: there is nothing to bring home.
+func TestARowTheListKeepsStartsWithNothingFetched(t *testing.T) {
+	for _, args := range [][]string{{"putt"}, {"run", "putt"}} {
+		w := moved(t, withPutt)
+		var asked []string
+		srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			asked = append(asked, r.URL.Path)
+			http.NotFound(rw, r)
+		}))
+		w.app.Net.Releases = srv.URL
+		if status, out, errs := w.run(args...); status != 0 || out != "merryround v0.1.0 putt\n" || errs != "" {
+			t.Errorf("%v = %d %q %q, want merryround opened at putt", args, status, out, errs)
+		}
+		srv.Close()
+		if len(asked) != 0 {
+			t.Errorf("%v asked the releases for %v", args, asked)
+		}
+	}
+}
