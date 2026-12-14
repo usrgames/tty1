@@ -291,6 +291,8 @@ func (f *Floor) tileWords(fb *engine.FrameBuffer, l lay, r rect, i int, far floa
 	}
 	label := g.Name + "(6)"
 	if slices.Contains(f.fav, g.Name) {
+		// shortcut: the stamps draw over the * of a name of 10 letters or more, and no row's name
+		// is that long; when one is, make the column wider or move the stamps.
 		label += "*" // one cell, so that a name of nine letters and its stamps fill a column of 16
 	}
 	sayIn(x, y, label, name)
