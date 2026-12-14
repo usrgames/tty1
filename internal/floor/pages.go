@@ -1768,11 +1768,14 @@ func (f *Floor) welcome() {
 func (f *Floor) keyPage(k engine.Key, press bool) {
 	switch f.page {
 	case pgGames:
-		if k == engine.KeyEnter && press {
+		switch {
+		case k == engine.KeyEnter && press:
 			f.enterPlay()
-			return
+		case (k == 'f' || k == 'F') && press:
+			f.favour()
+		default:
+			f.walk(k)
 		}
-		f.walk(k)
 	case pgToday:
 		switch {
 		case k == engine.KeyEnter && press:

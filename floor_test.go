@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -284,4 +285,74 @@ func TestASignalAsTty1AsksTheTerminalEndsIt(t *testing.T) {
 			t.Errorf("%s: wanted status %d, nothing drawn and no game, got %d, started %v and %q", what, 128+int(c.sent), status, err == nil, shown)
 		}
 	}
+}
+
+// Two games marked with F on the floor, on a terminal 80 by 24, come first the next time tty1
+// opens it, A to Z, each with its mark. Without colour the wall is names in columns, written in
+// the wall's order.
+func TestFavouritesMarkedOnTheFloorComeFirstNextTime(t *testing.T) {
+	home := t.TempDir()
+	for _, name := range []string{"barrage", "putt", "rustwake"} {
+		game := filepath.Join(home, "games", name)
+		if err := os.MkdirAll(game, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		os.WriteFile(filepath.Join(game, "manifest.json"), []byte(`{"version": "v1.0.0"}`), 0o644)
+		os.WriteFile(filepath.Join(game, name), []byte("#!/bin/sh\n"), 0o755)
+	}
+	fav := func() []string {
+		var s struct{ Fav []string }
+		data, _ := os.ReadFile(filepath.Join(home, "floor.json"))
+		json.Unmarshal(data, &s)
+		return s.Fav
+	}
+	// open starts tty1 on its floor, and returns the terminal's end, what tty1 has written since
+	// the floor came up, and tty1's end.
+	open := func() (*os.File, func() string, chan error) {
+		master, slave := openPty(t)
+		if err := unix.IoctlSetWinsize(int(slave.Fd()), unix.TIOCSWINSZ, &unix.Winsize{Col: 80, Row: 24}); err != nil {
+			t.Fatalf("giving the terminal its size: %v", err)
+		}
+		shown := collect(master)
+		cmd := tty1(append([]string{"TTY1_HOME=" + home, "NO_COLOR=1"}, nowhere...))
+		cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { cmd.Process.Kill() })
+		done := make(chan error, 1)
+		go func() { done <- cmd.Wait() }()
+		waitFor(t, "the title", func() bool { return strings.Contains(shown(), "Press") })
+		at := len(shown())
+		master.WriteString("\r")
+		since := func() string { return shown()[at:] }
+		waitFor(t, "the floor", func() bool { return strings.Contains(since(), "rustwake(6)") })
+		return master, since, done
+	}
+	quit := func(master *os.File, done chan error) {
+		master.WriteString("q")
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("tty1 ended with %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("tty1 did not end at Q")
+		}
+	}
+
+	master, _, done := open()
+	master.WriteString("llf") // barrage, putt, rustwake: the third
+	waitFor(t, "rustwake marked", func() bool { return slices.Equal(fav(), []string{"rustwake"}) })
+	master.WriteString("hf")
+	waitFor(t, "putt marked", func() bool { return slices.Equal(fav(), []string{"rustwake", "putt"}) })
+	quit(master, done)
+
+	master, shown, done := open()
+	waitFor(t, "the marks", func() bool { return strings.Contains(shown(), "rustwake(6)*") })
+	s := shown()
+	if p, r, b := strings.Index(s, "putt(6)*"), strings.Index(s, "rustwake(6)*"), strings.Index(s, "barrage(6)"); p < 0 || p > r || r > b {
+		t.Errorf("wanted putt, rustwake and barrage in that order, putt and rustwake marked, got %q", s)
+	}
+	quit(master, done)
 }
