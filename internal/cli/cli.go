@@ -244,7 +244,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 
 func (a *App) misuse(what string) int {
 	fmt.Fprintln(a.Err, fit(what))
-	fmt.Fprintln(a.Err, "tty1 help shows what it can do.")
+	fmt.Fprintln(a.Err, "tty1 help all shows what it can do.")
 	return 2
 }
 
