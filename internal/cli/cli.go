@@ -896,6 +896,8 @@ func (a *App) ready(ctx context.Context, name string) (string, error) {
 	games, all, err := a.games(wait)
 	cancel()
 	switch {
+	case ctx.Err() != nil:
+		return "", errStopped // stopped while it waited, as by Ctrl-C: nothing starts
 	case home && (err != nil || !gives(games, name)):
 		return program, nil
 	case err != nil:
