@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"glonk.dev/engine"
 
@@ -452,5 +453,30 @@ func TestAGameMovedOutOfAProgramComesHomeAsItsOwnFromTheFloor(t *testing.T) {
 	wk.until("the reason", func(s string) bool { return strings.Contains(s, "putt has no release yet") })
 	if wk.f.Play() != "" {
 		t.Errorf("wanted nothing started, got %q", wk.f.Play())
+	}
+}
+
+// A game home as another program's row waits on the list no longer than rowWait, saying nothing:
+// past it, the row's program starts it, as with no list. A list that answers within it is read,
+// and what it says followed.
+func TestARowGameWaitsOnTheListAFewSecondsAtMost(t *testing.T) {
+	w := moved(t, puttMoved)
+	hang := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer hang.Close()
+	w.app.Net.Site = hang.URL
+	start := time.Now()
+	if status, out, errs := w.run("putt"); status != 0 || out != "merryround v0.1.0 putt\n" || errs != "" || time.Since(start) > 2*rowWait {
+		t.Errorf("tty1 putt with a list that never answers = %d %q %q after %v, want merryround opened at putt within %v", status, out, errs, time.Since(start), 2*rowWait)
+	}
+	slow := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		time.Sleep(2 * time.Second)
+		rw.Write([]byte(puttMoved))
+	}))
+	defer slow.Close()
+	w.app.Net.Site = slow.URL
+	if status, out, errs := w.run("putt"); status != 0 || out != "putt v0.7.0 \n" || errs != "Bringing putt home...\n" {
+		t.Errorf("tty1 putt with a list that answers in 2 s = %d %q %q, want putt's own program", status, out, errs)
 	}
 }

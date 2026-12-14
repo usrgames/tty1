@@ -568,6 +568,11 @@ func refused(name string) error {
 	return nil
 }
 
+// rowWait is as long as a game home as another program's row waits on the list before its row
+// starts it: the list may give it as a program of its own now, and a slow list must not hold a
+// game that is home.
+const rowWait = 3 * time.Second
+
 // games reads the site's list of games, waiting no longer than a list may take.
 func (a *App) games(ctx context.Context) ([]fetch.Game, []fetch.Row, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
@@ -874,7 +879,8 @@ type noList struct{ error }
 // ready returns the installed program that starts a game, bringing it home first if it is not.
 // Only a game the site's list names is brought home, so a word nothing names downloads nothing;
 // with no list, nothing is brought home. A game home only as a row of another program is asked of
-// the list first, which may give it as a program of its own now; with no list, the row starts it.
+// the list first, which may give it as a program of its own now; with no list, or none within
+// rowWait, the row starts it.
 func (a *App) ready(ctx context.Context, name string) (string, error) {
 	if err := refused(name); err != nil {
 		return "", notAGame{err}
@@ -883,7 +889,12 @@ func (a *App) ready(ctx context.Context, name string) (string, error) {
 	if home && program == name {
 		return program, nil
 	}
-	games, all, err := a.games(ctx)
+	wait, cancel := ctx, func() {}
+	if home {
+		wait, cancel = context.WithTimeout(ctx, rowWait)
+	}
+	games, all, err := a.games(wait)
+	cancel()
 	switch {
 	case home && (err != nil || !gives(games, name)):
 		return program, nil
