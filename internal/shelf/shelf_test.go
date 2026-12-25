@@ -254,3 +254,39 @@ func TestRowsAreKeptBesideTheirProgram(t *testing.T) {
 		t.Errorf("wanted no rows and no program found for two once other is gone, got %q and %v", p, s.Rows("other"))
 	}
 }
+
+// Holds is asked before a player is told what goes: it says yes to whatever Remove would remove, a
+// folder left empty among it, and no to what is the player's alone.
+func TestHoldsSaysWhetherThereIsAnythingToRemove(t *testing.T) {
+	for _, tt := range []struct {
+		what         string
+		make         func(dir string) error
+		holds, stays bool
+	}{
+		{"no folder", func(string) error { return nil }, false, false},
+		{"an empty folder", func(dir string) error { return os.Mkdir(dir, 0o755) }, true, false},
+		{"an empty games", func(dir string) error { return os.MkdirAll(filepath.Join(dir, "games"), 0o755) }, true, false},
+		{"a file of tty1's", func(dir string) error {
+			return errors.Join(os.Mkdir(dir, 0o755), os.WriteFile(filepath.Join(dir, "floor.json"), nil, 0o644))
+		}, true, false},
+		{"a file of the player's", func(dir string) error {
+			return errors.Join(os.Mkdir(dir, 0o755), os.WriteFile(filepath.Join(dir, "notes"), nil, 0o644))
+		}, false, true},
+		{"a game of the player's", func(dir string) error { return os.MkdirAll(filepath.Join(dir, "games", "doom"), 0o755) }, false, true},
+		{"a link that leads nowhere", func(dir string) error { return os.Symlink("nowhere", dir) }, false, false},
+	} {
+		s, _ := At(filepath.Join(t.TempDir(), "tty1"))
+		if err := tt.make(s.Dir()); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Holds(); got != tt.holds {
+			t.Errorf("%s: Holds = %v, want %v", tt.what, got, tt.holds)
+		}
+		if more, failed := s.Remove(); more != tt.stays || len(failed) != 0 {
+			t.Errorf("%s: Remove = %v, %v, want %v and no failure", tt.what, more, failed, tt.stays)
+		}
+		if s.Holds() {
+			t.Errorf("%s: Holds says there is more to remove after Remove", tt.what)
+		}
+	}
+}

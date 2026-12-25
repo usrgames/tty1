@@ -67,7 +67,8 @@ func Load(path string) (Session, bool, error) {
 }
 
 // NotPrivate is Load's refusal of a session file that is not this user's alone: another's, or one
-// others can read. No command uses its session but tty1 logout, which ends it at the arcade too.
+// others can read. No command uses its session but tty1 logout and tty1 uninstall, which end it at
+// the arcade too.
 type NotPrivate struct {
 	Session Session
 	words   string

@@ -40,8 +40,10 @@ var longest = map[string]string{
 	"a.OS":      "darwin", "a.Arch": "arm64",
 	// where things are
 	"a.Self": "/home/someone/.local/bin/tty1", "page": "/home/someone/.local/share/tty1/games/gggggggggggggggg/gggggggggggggggg.6",
-	"a.Shelf.Session()": "/home/someone/.local/share/tty1/session.json",
-	"s.Relay":           "https://relay.usr.games", "a.Relay": "https://relay.usr.games",
+	"a.Shelf.Session()": "/home/someone/.local/share/tty1/session.json", "dir": "/home/someone/.local/share/tty1",
+	"file": "/home/someone/.config/fish/config.fish", "thing": "/home/someone/.local/share/tty1/games/gggggggggggggggg", "err.Error()": "read-only file system",
+	"stays":   "tty1 itself, at /home/someone/.local/bin/tty1, was not installed from a release,\nso it stays. Remove it the way you got it.",
+	"s.Relay": "https://relay.usr.games", "a.Relay": "https://relay.usr.games",
 	// what went wrong, as another package or the arcade says it
 	"err":       "relay.usr.games could not be reached: dial tcp: lookup relay.usr.games: no such host",
 	"unlisted":  "usr.games could not be reached: dial tcp: lookup usr.games: no such host",

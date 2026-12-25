@@ -10,6 +10,7 @@ tty1 install rustwake   # bring a game home without starting it
 tty1 update             # bring everything up to date, tty1 included
 tty1 doctor             # say what this terminal can do
 tty1 man rustwake       # a game's manual page, or tty1's own with no name
+tty1 uninstall          # remove tty1 and its games from this computer
 tty1 help               # the commands to start with
 tty1 help all           # every command
 ```
@@ -66,7 +67,7 @@ tty1 account delete   # delete your account at once, once you type your handle
 
 The first time, `tty1 login` also asks for a handle: 3 to 16 lowercase letters and digits. Other players see the handle, never the email, and `tty1` does not keep the email.
 
-The session is kept in `session.json` in `tty1`'s folder, written so that only you can read it. `tty1` refuses one that is not yours, or whose mode lets others read it, in every command but `tty1 logout`, which ends its session and removes it all the same. A session ends at `tty1 logout`, with the account, or after 180 days unused.
+The session is kept in `session.json` in `tty1`'s folder, written so that only you can read it. `tty1` refuses one that is not yours, or whose mode lets others read it, in every command but `tty1 logout` and `tty1 uninstall`, which end its session and remove it all the same. A session ends at `tty1 logout`, with the account, or after 180 days unused.
 
 Signed in, `tty1 who` lists the players in the arcade now and their games, and `tty1 who --hide` keeps you off it (`--show` puts you back). `tty1 profile HANDLE` shows a player's profile: since when, the games played with their matches and wins, and their plan, the one line `tty1 plan "..."` sets. `tty1 profile` alone shows your own, with your tickets, which no one else sees. `tty1 scores breakshot` shows today's board, the ten best and your place. A player's mark, if they use one, is beside their handle in all three, and their title under it on their profile. Only signed-in players see any of it.
 
@@ -102,7 +103,7 @@ It says what the page `/terminals` of usr.games says, in the page's words. A tes
 
 | What | Where |
 |---|---|
-| Installed games | `~/.local/share/tty1/games/NAME/`, or under `$XDG_DATA_HOME`. Each holds what the archive held and the manifest that vouched for it; a program of several games also holds `rows.json`, which of them have rows. Nothing is put on your `PATH`; removing the folder removes everything `tty1` installed. |
+| Installed games | `~/.local/share/tty1/games/NAME/`, or under `$XDG_DATA_HOME`. Each holds what the archive held and the manifest that vouched for it; a program of several games also holds `rows.json`, which of them have rows. No game is put on your `PATH`. `tty1 uninstall` removes this folder, `tty1` itself and the line the installer added. |
 | The list of games | `https://usr.games/etc/games.json` |
 | A game's releases | `https://github.com/usrgames/NAME.6/releases`: each game's own repository is private, and its releases are published from one beside it, named for its manual page |
 | `tty1`'s own releases | `https://github.com/usrgames/tty1/releases` |
