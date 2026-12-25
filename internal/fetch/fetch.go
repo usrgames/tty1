@@ -172,8 +172,9 @@ func (c Client) Games(ctx context.Context) ([]Game, []Row, error) {
 	return doc.Games, doc.Rows, nil
 }
 
-// MaxPicture is what a game's still may weigh: the site's are 7 to 31 KB.
-const MaxPicture = 64 << 10
+// MaxPicture is what a game's still may weigh: the site's are 5 to 31 KB, and 11 to 73 KB from a
+// game that draws finer pixels.
+const MaxPicture = 96 << 10
 
 // Picture returns the still the site pins for a game, at /media/NAME/NAME.png, no more than
 // MaxPicture bytes and unchecked: it is a picture only once it decodes as one.

@@ -185,6 +185,7 @@ func (f *Floor) drawWall(fb *engine.FrameBuffer) {
 	l := f.wall()
 	fr := f.slideRow(l)
 	f.drawn, f.showing = f.drawn[:0], f.showing[:0]
+	fw, fh := f.fineSize()
 	v := f.view()
 	for p, i := range v {
 		g := &f.tiles[i]
@@ -206,11 +207,18 @@ func (f *Floor) drawWall(fb *engine.FrameBuffer) {
 		if l.words || g.pic == nil || f.stage < stPicture {
 			continue
 		}
-		drawPicture(fb, g.pic, r)
 		// Only the part in the window is the floor's to move.
 		y0, y1 := max(r.y, l.top), min(r.y+r.h, l.bot)
 		// Before the cursor, the faced picture is in the floor's green as the others are.
 		t := tileGeo{r: rect{r.x, y0, r.w, max(0, y1-y0)}, tile: i, lit: f.lit[g.Name], own: i == f.sel && f.stage == stWhole, far: far}
+		// The opening is in blocks to its end: it mixes the cells of the frames it is made of.
+		if f.phase == phFloor && g.fine.fits(g.pic, fw, fh) {
+			t.fine = true
+			f.drawFine(fb, g.fine, r, t)
+			f.g.tiles = append(f.g.tiles, t)
+			continue
+		}
+		drawPicture(fb, g.pic, r)
 		var sum float64
 		for y := y0; y < y1; y++ {
 			for x := r.x; x < r.x+r.w; x++ {
@@ -341,31 +349,42 @@ func (f *Floor) drawBox(fb *engine.FrameBuffer, b rect, col engine.Color) {
 	set(b.x+b.w-1, b.y+b.h-1, '┘')
 }
 
-// animate is the Wall's motion at rest: the box lands bright and cools, the faced tile wakes from
-// its green once the cursor rests, and a still that arrives late warms in.
-func (f *Floor) animate(fb *engine.FrameBuffer) {
-	e := f.t - f.moveAt
+// woken is how far cell (x, y) of the faced tile has woken from its green.
+func (f *Floor) woken(x, y int) float64 {
 	wake := restFor
 	if f.slideAt == f.moveAt {
 		wake = slideLen // a move that slid wakes once it lands
 	}
+	return smoothstep((f.t - f.moveAt - wake - wakeGrain*hash(x, y)) / wakeLen)
+}
+
+// warmed is how far cell (x, y) of a tile's still that arrived late has warmed in.
+func (f *Floor) warmed(t tileGeo, x, y int) float64 {
+	at := f.tiles[t.tile].picAt
+	if at < 0 {
+		return 1
+	}
+	return smoothstep((f.t - at - arriveGrain*hash(x, y)) / arriveLen)
+}
+
+// animate is the Wall's motion at rest: the box lands bright and cools, the faced tile wakes from
+// its green once the cursor rests, and a still that arrives late warms in.
+func (f *Floor) animate(fb *engine.FrameBuffer) {
 	for _, t := range f.g.tiles {
-		r, at := t.r, f.tiles[t.tile].picAt
-		for y := r.y; y < r.y+r.h; y++ {
-			for x := r.x; x < r.x+r.w; x++ {
+		if t.fine {
+			continue // drawn with its motion
+		}
+		for y := t.r.y; y < t.r.y+t.r.h; y++ {
+			for x := t.r.x; x < t.r.x+t.r.w; x++ {
 				c := fb.At(x, y)
-				if t.own && e < wake+wakeGrain+wakeLen {
-					k := smoothstep((e - wake - wakeGrain*hash(x, y)) / wakeLen)
+				if k := f.woken(x, y); t.own && k < 1 {
 					c = f.mixCells(f.greenCell(c, t), c, k)
 				}
-				if at >= 0 && f.t < at+arriveLen+arriveGrain {
-					c = f.warmHalves(c, smoothstep((f.t-at-arriveGrain*hash(x, y))/arriveLen))
-				}
-				fb.Set(x, y, c)
+				fb.Set(x, y, f.warmHalves(c, f.warmed(t, x, y)))
 			}
 		}
 	}
-	if e < landCool && f.g.box.w > 0 {
+	if e := f.t - f.moveAt; e < landCool && f.g.box.w > 0 {
 		f.drawBox(fb, f.g.box, f.mixV(plain, bright, 1-e/landCool))
 	}
 }
