@@ -1,13 +1,15 @@
 // Package shelf is where installed games live: one folder of tty1's own, with a folder for each
 // game holding what its archive held, the manifest that vouched for it, and, for a program of
-// several games, which of them the site's list gives rows of their own. Nothing is put on the
-// player's PATH, so removing this one folder removes everything tty1 ever installed.
+// several games, which of them the site's list gives rows of their own. No game is put on the
+// player's PATH, so removing this one folder removes every game tty1 installed. Remove, for tty1
+// uninstall, removes by name what tty1 made in it, and the folder only if nothing else is there.
 package shelf
 
 import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -203,4 +205,126 @@ func swap(move func(from, to string) error, staged, dst string) error {
 		os.RemoveAll(aside)
 	}
 	return nil
+}
+
+// The names of what tty1 makes in its folder: the files, and the folders with what it makes in
+// each. A game in games is known by the manifest it was installed with, and not by its name.
+var (
+	ownFiles   = []string{"floor.json", ".floor-*", "session.json", ".session-*"}
+	ownFolders = map[string][]string{
+		"games":    nil,
+		"staging":  {"game-[0-9]*", "archive-[0-9]*"},
+		"pictures": {"*.png", ".floor-*"},
+		"man":      {"tty1.1", "page-*"},
+	}
+)
+
+// made returns what tty1 made in its folder, as the paths to remove, then the folders to remove
+// after them if that leaves them empty, tty1's own last. TTY1_HOME can point at a folder of the
+// player's, so whatever is not known to be tty1's is left out. The names are read from the disk
+// and never asked for: on a Mac, where a name matches in any case, ~/Pictures would answer to
+// pictures. unread is each folder that could not be read.
+func (s Shelf) made() (paths, holders []string, unread []*fs.PathError) {
+	list := func(dir string) []fs.DirEntry {
+		entries, err := os.ReadDir(dir)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			unread = append(unread, &fs.PathError{Op: "remove", Path: dir, Err: err})
+		}
+		return entries
+	}
+	link := func(e fs.DirEntry) bool { return e.Type()&fs.ModeSymlink != 0 }
+	named := func(e fs.DirEntry, names []string) bool {
+		return slices.ContainsFunc(names, func(name string) bool {
+			ok, _ := filepath.Match(name, e.Name())
+			return ok
+		})
+	}
+	for _, e := range list(s.dir) {
+		path := filepath.Join(s.dir, e.Name())
+		names, folder := ownFolders[e.Name()]
+		switch {
+		case folder && e.IsDir():
+			for _, in := range list(path) {
+				ours := named(in, names)
+				switch e.Name() {
+				case "games":
+					ours = link(in) || s.installed(in.Name())
+				case "pictures", "man":
+					ours = ours && !in.IsDir()
+				}
+				if ours {
+					paths = append(paths, filepath.Join(path, in.Name()))
+				}
+			}
+			holders = append(holders, path)
+		case folder && link(e), named(e, ownFiles) && !e.IsDir():
+			paths = append(paths, path)
+		}
+	}
+	// A link where the folder would be is the player's own, and stays.
+	if info, err := os.Lstat(s.dir); err == nil && info.IsDir() {
+		holders = append(holders, s.dir)
+	}
+	return paths, holders, unread
+}
+
+// installed reports whether the folder of a name in games is one tty1 put there: it holds the
+// manifest of the program of that name.
+func (s Shelf) installed(name string) bool {
+	data, err := os.ReadFile(filepath.Join(s.game(name), "manifest.json"))
+	var m struct {
+		Name string `json:"name"`
+	}
+	return err == nil && json.Unmarshal(data, &m) == nil && m.Name == name
+}
+
+// Holds reports whether Remove has anything to remove.
+func (s Shelf) Holds() bool {
+	paths, holders, unread := s.made()
+	return len(paths)+len(unread) > 0 || slices.ContainsFunc(holders, empty)
+}
+
+// Remove removes what tty1 made in its folder, then the folder if nothing else is in it. A link is
+// removed and never followed, but for the folder itself: if that is a link, what tty1 made where
+// it leads goes, and the link stays. What cannot be removed is returned, and stops nothing else.
+// more reports whether the folder still holds anything.
+func (s Shelf) Remove() (more bool, failed []*fs.PathError) {
+	paths, holders, failed := s.made()
+	try := func(path string, err error) {
+		if err != nil {
+			failed = append(failed, &fs.PathError{Op: "remove", Path: path, Err: err})
+		}
+	}
+	for _, path := range paths {
+		try(path, remove(path))
+	}
+	for _, dir := range holders {
+		if empty(dir) {
+			try(dir, os.Remove(dir))
+		}
+	}
+	left, _ := os.ReadDir(s.dir)
+	return len(left) > 0, failed
+}
+
+// remove removes a file, a link and not what it leads to, or a folder whole. A manifest goes last:
+// what is left of a game removed in part is known by it the next time.
+func remove(path string) error {
+	if info, err := os.Lstat(path); err == nil && info.IsDir() {
+		inside, _ := os.ReadDir(path)
+		for _, e := range inside {
+			if e.Name() == "manifest.json" {
+				continue
+			}
+			if err := os.RemoveAll(filepath.Join(path, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return os.RemoveAll(path)
+}
+
+func empty(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	return err == nil && len(entries) == 0
 }

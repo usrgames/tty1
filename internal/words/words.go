@@ -23,6 +23,9 @@ const (
 	BadHandle  = "A handle is 3 to 16 lowercase letters and digits."
 )
 
+// NotTold is a session forgotten here that the arcade does not know has ended.
+const NotTold = "Signed out here; the arcade could not be told,\nso the session ends by itself after 180 days unused."
+
 // SigningAt says where the email and the code go, when TTY1_RELAY names another relay.
 func SigningAt(relay string) string {
 	return fmt.Sprintf("Signing in at %s, which TTY1_RELAY names.", relay)

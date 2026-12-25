@@ -445,14 +445,20 @@ func (a *App) plan(ctx context.Context, text []string) error {
 	return nil
 }
 
-func (a *App) logout(ctx context.Context) error {
+// toEnd returns the session kept on this machine to sign out of, as signedIn does.
+func (a *App) toEnd() (arcade.Session, bool, error) {
 	s, ok, err := a.signedIn()
 	// A session file every other command refuses, as it may be someone else's, is signed out
 	// here and at the arcade all the same, and only at the relay tty1 is pointed at.
 	var notPrivate *arcade.NotPrivate
 	if errors.As(err, &notPrivate) {
-		s, ok, err = notPrivate.Session, true, a.here(notPrivate.Session)
+		return notPrivate.Session, true, a.here(notPrivate.Session)
 	}
+	return s, ok, err
+}
+
+func (a *App) logout(ctx context.Context) error {
+	s, ok, err := a.toEnd()
 	if err != nil {
 		return err
 	}
@@ -480,7 +486,7 @@ func (a *App) signOut(ctx context.Context, s arcade.Session) (string, error) {
 	case told == nil || arcade.Kind(told) == "session":
 		return "Signed out.", nil
 	case arcade.Kind(told) != "":
-		return "Signed out here; the arcade could not be told,\nso the session ends by itself after 180 days unused.", nil
+		return words.NotTold, nil
 	}
 	// With the session forgotten here, no command can ask the arcade about it any more.
 	return "Signed out here. " + a.changed(s.Token, told, "the session ended at the arcade too", "If not, it ends by itself after 180 days unused.").Error(), nil

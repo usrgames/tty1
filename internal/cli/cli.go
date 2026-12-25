@@ -1,9 +1,9 @@
 // Package cli is tty1's commands: ls, install, update, run, doctor and man, and those of the arcade
 // (account.go): login, logout, whoami and account delete, which sign a player in and out, and who,
-// profile, scores, card, prizes, redeem, use and plan, for a player signed in. The first four are a
-// few steps over the packages beside this one, in an order that matters: a release is checked
-// before anything of it is unpacked, unpacked before anything of it is put in place, and put in
-// place whole.
+// profile, scores, card, prizes, redeem, use and plan, for a player signed in; and uninstall
+// (uninstall.go), which removes tty1 and what it made. The first four are a few steps over the
+// packages beside this one, in an order that matters: a release is checked before anything of it is
+// unpacked, unpacked before anything of it is put in place, and put in place whole.
 package cli
 
 import (
@@ -55,7 +55,8 @@ type App struct {
 	// signal sent on signals, and waits for it to end. It returns the game's exit status, or minus
 	// the number of the signal that ended it; its error is one the game could not be started for.
 	Child func(program string, args, env []string, signals <-chan os.Signal) (status int, err error)
-	// Environ is this process's environment, which a program tty1 starts is given.
+	// Environ is this process's environment, which a program tty1 starts is given, and in which
+	// uninstall finds the player's home folder.
 	Environ []string
 
 	// Relay is where a player signs in, such as https://relay.usr.games.
@@ -86,7 +87,7 @@ var commands = map[string]bool{
 	"help": true, "version": true, "ls": true, "install": true, "update": true, "run": true,
 	"man": true, "doctor": true, "login": true, "logout": true, "whoami": true, "who": true,
 	"profile": true, "scores": true, "card": true, "prizes": true, "redeem": true, "use": true,
-	"plan": true, "account": true,
+	"plan": true, "account": true, "uninstall": true,
 }
 
 // atOnce is how many games ls asks about at the same time.
@@ -118,6 +119,7 @@ keeps them current, and starts them.
   tty1 redeem KIND NAME   trade tickets for a prize
   tty1 use KIND NAME      use a prize of yours, or the kind's default
   tty1 plan [TEXT]        show or set your plan, one line others see
+  tty1 uninstall          remove tty1 and its games from this computer
   tty1 help [all]         show the commands to start with, or every one
   tty1 --version          say which tty1 this is
 
@@ -233,6 +235,11 @@ func (a *App) Run(ctx context.Context, args []string) int {
 			return a.misuse("tty1 account takes delete, as in: tty1 account delete.")
 		}
 		return a.status(a.deleteAccount(ctx))
+	case "uninstall":
+		if len(rest) != 0 {
+			return a.misuse("tty1 uninstall takes nothing after it.")
+		}
+		return a.uninstall(ctx)
 	default:
 		// A command's own name is taken above, so it always wins over a game's.
 		if fetch.Name(cmd) {

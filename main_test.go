@@ -16,12 +16,25 @@ import (
 
 // TestMain lets the test binary be tty1 itself: started again with TTY1_TEST_BE_TTY1 set, it runs
 // main with the arguments it was given, so that a test can put the real program on a terminal.
+//
+// The home folder of every test is an empty one of its own: the real program is told of none but
+// what its environment says, and tty1 uninstall removes what it finds there.
 func TestMain(m *testing.M) {
 	if os.Getenv("TTY1_TEST_BE_TTY1") == "1" {
 		main()
 		return
 	}
-	os.Exit(m.Run())
+	home, err := os.MkdirTemp("", "tty1-home-")
+	if err != nil {
+		panic(err)
+	}
+	os.Setenv("HOME", home)
+	for _, name := range []string{"ZDOTDIR", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "TTY1_HOME"} {
+		os.Unsetenv(name)
+	}
+	status := m.Run()
+	os.RemoveAll(home)
+	os.Exit(status)
 }
 
 // tty1 returns the real program, ready to be started with these arguments and this environment
