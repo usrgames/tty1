@@ -155,7 +155,7 @@ func (k *Card) hold() {
 	k.still, k.held = k.makeStill(), true
 	if k.c.Glass != nil {
 		// shortcut: this relies on the engine writing nothing that ends the update between this
-		// Update and Run's return, true of glonk v0.17.0 and not promised; if a release does, the
+		// Update and Run's return, true of glonk v0.20.0 and not promised; if a release does, the
 		// write moves after Run and the shell shows for a moment.
 		_, _ = io.WriteString(k.c.Glass, syncBegin)
 	}
