@@ -1,7 +1,11 @@
 package cli
 
 import (
+	"bytes"
 	"context"
+	"image"
+	"image/color"
+	"image/png"
 	"io/fs"
 	"maps"
 	"net/http"
@@ -76,6 +80,16 @@ func put(t *testing.T, path, text string) {
 	}
 }
 
+// still returns a PNG of a size, with a palette as most of the site's stills have.
+func still(t *testing.T, w, h int) string {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewPaletted(image.Rect(0, 0, w, h), color.Palette{color.Black, color.White})); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
 // tree returns everything under a folder by its path there: a file's mode and text, a link's end.
 func tree(t *testing.T, dir string) map[string]string {
 	t.Helper()
@@ -134,9 +148,12 @@ func (w *world) lived(home string) {
 	put(w.t, filepath.Join(staged, "rustwake"), "half of it")
 	put(w.t, filepath.Join(staged+".old", "rustwake"), "the one it was to replace")
 	dir, bin := w.app.Shelf.Dir(), filepath.Dir(w.app.Self)
-	for _, name := range []string{"staging/archive-271828", "pictures/rustwake.png", "pictures/.floor-31", "man/page-41", "floor.json", ".floor-59"} {
+	for _, name := range []string{"staging/archive-271828", "pictures/.floor-31", "man/page-41", "floor.json", ".floor-59"} {
 		put(w.t, filepath.Join(dir, name), "x")
 	}
+	shot := still(w.t, 1320, 672)
+	put(w.t, filepath.Join(dir, "pictures", "rustwake.png"), shot)
+	put(w.t, filepath.Join(dir, "pictures", "putt.png"), shot[:len(shot)/2]) // cut short on the disk
 	put(w.t, filepath.Join(dir, ".session-26"), `{"relay":"https://relay.invalid","token":"half`)
 	put(w.t, filepath.Join(bin, ".tty1-new-535"), "a new tty1, half")
 	put(w.t, filepath.Join(bin, ".tty1-new.a1B2c3"), "a new tty1, half")
@@ -258,9 +275,20 @@ func TestUninstallLeavesWhatTty1DidNotMake(t *testing.T) {
 		"staging/server.conf":         "mine",
 		"pictures/cat.jpg":            "mine",
 		"pictures/cat.png/deep":       "mine",
+		"pictures/dog.png":            "mine, and no picture",
+		"pictures/low.png":            still(t, 1320, 671),
+		"pictures/my-dog.png":         still(t, 1320, 672), // a still's size, and no program's name
+		"pictures/slim.png":           still(t, 1319, 672),
+		"pictures/.floor-plans/x":     "mine",
 		"man/ls.1":                    "mine",
+		"man/page-one/x":              "mine",
 	} {
 		put(t, filepath.Join(dir, name), text)
+	}
+	mine := filepath.Join(home, "shot.png")
+	put(t, mine, still(t, 1320, 672))
+	if err := os.Symlink(mine, filepath.Join(dir, "pictures", "link.png")); err != nil { // tty1 makes no links
+		t.Fatal(err)
 	}
 	w.answers("yes")
 	status, out, errs := w.run("uninstall")
@@ -269,7 +297,8 @@ func TestUninstallLeavesWhatTty1DidNotMake(t *testing.T) {
 	}
 	got := names(tree(t, dir))
 	want := []string{".", ".floor-plans", ".floor-plans/x", "games", "games/doom", "games/doom/doom.wad", "games/readme", "games/webgame", "games/webgame/index.html", "games/webgame/manifest.json",
-		"man", "man/ls.1", "notes.txt", "pictures", "pictures/cat.jpg", "pictures/cat.png", "pictures/cat.png/deep", "session.json.bak", "staging", "staging/game-assets", "staging/game-assets/a.txt", "staging/server.conf"}
+		"man", "man/ls.1", "man/page-one", "man/page-one/x", "notes.txt", "pictures", "pictures/.floor-plans", "pictures/.floor-plans/x", "pictures/cat.jpg", "pictures/cat.png", "pictures/cat.png/deep", "pictures/dog.png",
+		"pictures/link.png", "pictures/low.png", "pictures/my-dog.png", "pictures/slim.png", "session.json.bak", "staging", "staging/game-assets", "staging/game-assets/a.txt", "staging/server.conf"}
 	if !slices.Equal(got, want) {
 		t.Errorf("left in the folder:\n%q\nwant\n%q", got, want)
 	}
@@ -287,7 +316,7 @@ func TestUninstallLeavesWhatTty1DidNotMake(t *testing.T) {
 func TestUninstallTakesNamesAsTheyAreOnTheDisk(t *testing.T) {
 	w, _, home := atHome(t)
 	dir := w.app.Shelf.Dir()
-	put(t, filepath.Join(dir, "Pictures", "cat.png"), "mine")
+	put(t, filepath.Join(dir, "Pictures", "cat.png"), still(t, 1320, 672))
 	os.Mkdir(filepath.Join(dir, "Games"), 0o755)
 	w.answers("yes")
 	if status, _, errs := w.run("uninstall"); status != 0 {
@@ -307,7 +336,8 @@ func TestUninstallFollowsNoLinkOutOfTheFolder(t *testing.T) {
 		t.Fatal(err)
 	}
 	// What the links lead to looks like tty1's own, so that following one would remove it.
-	for _, name := range []string{"pictures/cat.png", "man/tty1.1", "staging/game-1/x", "breakshot/breakshot", "floor.json", "page"} {
+	put(t, filepath.Join(away, "pictures", "cat.png"), still(t, 1320, 672))
+	for _, name := range []string{"man/tty1.1", "staging/game-1/x", "breakshot/breakshot", "floor.json", "page"} {
 		put(t, filepath.Join(away, name), "not tty1's to remove")
 	}
 	put(t, filepath.Join(away, "breakshot", "manifest.json"), `{"name": "breakshot", "version": "v1.0.0"}`)
