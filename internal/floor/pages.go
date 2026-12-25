@@ -1850,14 +1850,14 @@ func (f *Floor) arrive(fb *engine.FrameBuffer) {
 	m := f.margin()
 	for y := m + 1; y < f.h-1-m; y++ {
 		for x := range f.w {
-			if hold && f.inPicture(x, y) {
-				continue
+			if in, fine := f.inPicture(x, y); fine || in && hold {
+				continue // a fine one is drawn as far up as its page is
 			}
 			if e < 0 {
 				fb.Set(x, y, cell(glass))
 				continue
 			}
-			k := smoothstep((e - pageGrain*hash(x, y)) / pageLen)
+			k := f.up(x, y)
 			c := fb.At(x, y)
 			c.Foreground, c.Background = f.tone(c.Foreground, k), f.tone(c.Background, k)
 			fb.Set(x, y, c)
@@ -1865,12 +1865,18 @@ func (f *Floor) arrive(fb *engine.FrameBuffer) {
 	}
 }
 
-// inPicture says whether a cell is in a picture the Wall drew this frame.
-func (f *Floor) inPicture(x, y int) bool {
+// up is how far cell (x, y) of a page coming up has.
+func (f *Floor) up(x, y int) float64 {
+	return smoothstep((f.t - f.pageAt - f.pageDelay - pageGrain*hash(x, y)) / pageLen)
+}
+
+// inPicture says whether a cell is in a picture the Wall drew this frame, and whether in fine
+// pixels.
+func (f *Floor) inPicture(x, y int) (in, fine bool) {
 	for _, t := range f.g.tiles {
 		if x >= t.r.x && x < t.r.x+t.r.w && y >= t.r.y && y < t.r.y+t.r.h {
-			return true
+			return true, t.fine
 		}
 	}
-	return false
+	return false, false
 }

@@ -151,6 +151,10 @@ type Config struct {
 	Dir     string // tty1's folder
 	Now     func() time.Time
 	Colours Colours
+	// Detail is the pixels a cell of a game's picture is asked to have across, as glonk's
+	// Canvas.SetDetail has it, set only where Colours is True. A terminal that shows no pictures
+	// gives 1, the half blocks, which 0 is without asking.
+	Detail int
 	// Elsewhere is the relay TTY1_RELAY names, where it is not the arcade's own: the sign-in says
 	// where the email and the code go, as tty1 login does.
 	Elsewhere string
@@ -178,6 +182,8 @@ type Floor struct {
 	dir       string
 	now       func() time.Time
 	colours   Colours
+	detail    int // asked for
+	got       int // what Run's last frame gave
 	elsewhere string
 
 	w, h int
@@ -248,6 +254,8 @@ type Floor struct {
 type tile struct {
 	Row
 	pic         *bitmap.Bitmap // held only while the tile is drawn
+	fine        *fine          // pic in fine pixels, at the size it was last wanted
+	busy        bool           // either is on its way
 	picAt       float64        // when its picture arrived; -1 if it was there from the start
 	read        bool           // its kept picture has been asked for since it was last dropped
 	had         bool           // a picture of it has been shown, so one read again does not warm in
@@ -273,6 +281,7 @@ type tileGeo struct {
 	tile     int
 	mean     float64
 	lit, own bool
+	fine     bool    // drawn in fine pixels, with its motion and its page's
 	far      float64 // rows from the one faced, up to 1
 }
 
@@ -286,7 +295,7 @@ const (
 
 // New returns the floor with what is home, and starts asking for the rest.
 func New(t Tty1, c Config) *Floor {
-	f := &Floor{tty1: t, dir: c.Dir, now: c.Now, colours: c.Colours, elsewhere: c.Elsewhere, moveAt: -99, slideAt: -99}
+	f := &Floor{tty1: t, dir: c.Dir, now: c.Now, colours: c.Colours, detail: c.Detail, elsewhere: c.Elsewhere, moveAt: -99, slideAt: -99}
 	f.form, f.version, f.clock, f.glass, f.stage = c.Intro, c.Version, c.Clock, c.Glass, stWhole
 	f.word, f.slow = c.Word, c.Slow
 	if f.clock == nil {
@@ -488,12 +497,14 @@ func (f *Floor) setRows(rows []Row, s state) {
 
 // see holds in memory the pictures of the tiles the last frame drew and no others: one drawn is
 // read from what is kept, off the frames, and one not drawn is dropped. Before the first frame
-// the pictures it will draw are read at once, so that the floor opens with them.
+// the pictures it will draw are read at once, so that the floor opens with them. A picture that is
+// up has its fine copy made off the frames too, and is in half blocks until that comes.
 func (f *Floor) see() {
 	if f.page != pgGames && f.page != pgBoards {
 		return // a page with no pictures keeps what the Wall held, for the way back
 	}
 	drawn := map[int]bool{}
+	w, h := f.fineSize()
 	if l := f.wall(); !l.words { // a window too small is in words too
 		if f.opened {
 			for _, i := range f.drawn {
@@ -511,32 +522,46 @@ func (f *Floor) see() {
 		switch {
 		case !drawn[i]:
 			if t.pic != nil {
-				t.pic, t.read = nil, false
+				t.pic, t.fine, t.read = nil, nil, false
 			}
 		case !t.read && !f.opened:
 			t.read, t.had = true, true
 			if t.pic, _ = kept(f.dir, t.Name); t.pic != nil {
 				t.pic.Halved(1)
 			}
-		case !t.read:
-			t.read = true
-			name := t.Name
+		case t.busy:
+		case !t.read, w > 0 && t.pic != nil && !t.fine.fits(t.pic, w, h):
+			name, pic, read := t.Name, t.pic, t.read
+			t.read, t.busy = true, true
 			f.call(func(context.Context) func() {
-				pic, _ := kept(f.dir, name)
-				if pic != nil {
-					pic.Halved(1) // made here, not in the frame that first draws it
+				if !read {
+					if pic, _ = kept(f.dir, name); pic != nil {
+						pic.Halved(1) // made here, not in the frame that first draws it
+					}
 				}
-				return func() { f.shown(name, pic) }
+				s := newFine(pic, w, h)
+				return func() { f.shown(name, pic, s) }
 			})
 		}
 	}
 }
 
-// shown puts up a game's picture read from what is kept, warming in the first time it shows.
-func (f *Floor) shown(name string, pic *bitmap.Bitmap) {
+// fineSize is the size of a tile's picture in the pixels the terminal gave, or none where it shows
+// no pictures or no frame has asked it yet.
+func (f *Floor) fineSize() (w, h int) {
+	if f.got <= 1 {
+		return 0, 0
+	}
+	l := f.wall()
+	return l.tw * f.got, l.th * 2 * f.got
+}
+
+// shown puts up a game's picture read from what is kept, warming in the first time it shows, and
+// its fine copy. One made for a size the tiles no longer have is not drawn, and see has another made.
+func (f *Floor) shown(name string, pic *bitmap.Bitmap, s *fine) {
 	for i := range f.tiles {
 		if t := &f.tiles[i]; t.Name == name {
-			t.pic = pic
+			t.pic, t.fine, t.busy = pic, s, false
 			if pic != nil && !t.had {
 				t.picAt, t.had = f.t, true
 			}
@@ -986,6 +1011,11 @@ func (f *Floor) moveTo(p int) {
 // Draw draws the phase the floor is in: the title, the floor coming up, a game's card, or the
 // floor itself.
 func (f *Floor) Draw(fb *engine.FrameBuffer) {
+	if f.detail > 1 {
+		// Only the frame Run hands over knows what the terminal shows: one the floor makes for a
+		// layer gives all it is asked for in any terminal.
+		f.got = fb.Canvas().SetDetail(f.detail)
+	}
 	switch f.phase {
 	case phTitle:
 		// The floor is laid out unseen behind the title, so that it asks for what it will show

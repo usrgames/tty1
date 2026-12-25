@@ -71,6 +71,9 @@ func (a *App) Floor(ctx context.Context, screen engine.Config) int {
 
 	s := &asked{a: a}
 	c := a.floorConfig(colours)
+	if colours == floor.True {
+		c.Detail = 4 // the finest glonk draws; Run finds out whether the terminal shows it
+	}
 	// Once, and never closed: a game plays its own sound meanwhile.
 	if a.Speaker != nil && isTerminal(a.In) && isTerminal(out) {
 		c.Speaker = a.Speaker(a.env)
