@@ -9,9 +9,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/png"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"sort"
 )
@@ -208,15 +210,18 @@ func swap(move func(from, to string) error, staged, dst string) error {
 }
 
 // The names of what tty1 makes in its folder: the files, and the folders with what it makes in
-// each. A game in games is known by the manifest it was installed with, and not by its name.
+// each. A game in games is known by the manifest it was installed with, and not by its name, and a
+// still in pictures by its size too, since a folder of that name can be the player's own.
 var (
 	ownFiles   = []string{"floor.json", ".floor-*", "session.json", ".session-*"}
 	ownFolders = map[string][]string{
 		"games":    nil,
 		"staging":  {"game-[0-9]*", "archive-[0-9]*"},
-		"pictures": {"*.png", ".floor-*"},
+		"pictures": {".floor-*"},
 		"man":      {"tty1.1", "page-*"},
 	}
+	// The name of a still: a program's, as fetch.Name has it.
+	stillName = regexp.MustCompile(`^[a-z][a-z0-9]{0,39}\.png$`)
 )
 
 // made returns what tty1 made in its folder, as the paths to remove, then the folders to remove
@@ -249,7 +254,9 @@ func (s Shelf) made() (paths, holders []string, unread []*fs.PathError) {
 				switch e.Name() {
 				case "games":
 					ours = link(in) || s.installed(in.Name())
-				case "pictures", "man":
+				case "pictures":
+					ours = ours && !in.IsDir() || s.still(in)
+				case "man":
 					ours = ours && !in.IsDir()
 				}
 				if ours {
@@ -276,6 +283,22 @@ func (s Shelf) installed(name string) bool {
 		Name string `json:"name"`
 	}
 	return err == nil && json.Unmarshal(data, &m) == nil && m.Name == name
+}
+
+// still reports whether a file in pictures is a game's still that the floor kept: it has a
+// program's name and the size of every still the site has published. Only the start of it is read,
+// so one cut short on the disk is known too, unless next to nothing of it is left.
+func (s Shelf) still(e fs.DirEntry) bool {
+	if !e.Type().IsRegular() || !stillName.MatchString(e.Name()) {
+		return false
+	}
+	f, err := os.Open(filepath.Join(s.dir, "pictures", e.Name()))
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	size, err := png.DecodeConfig(f)
+	return err == nil && size.Width == 1320 && size.Height == 672
 }
 
 // Holds reports whether Remove has anything to remove.

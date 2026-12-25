@@ -5,7 +5,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
+
+	"usr.games/tty1/internal/fetch"
 )
 
 // stage makes a staged game: a program and a licence, as an archive unpacks.
@@ -288,5 +291,18 @@ func TestHoldsSaysWhetherThereIsAnythingToRemove(t *testing.T) {
 		if s.Holds() {
 			t.Errorf("%s: Holds says there is more to remove after Remove", tt.what)
 		}
+	}
+}
+
+// The shelf imports the standard library alone, so it has the rule for a program's name again.
+func TestAStillsNameIsAProgramsName(t *testing.T) {
+	for _, name := range []string{"", "a", "putt", "tty1", "2048", "Cat", "my-cat", "my cat", "cat.old", "caf\u00e9", "cat\n",
+		strings.Repeat("a", 40), strings.Repeat("a", 41)} {
+		if got, want := stillName.MatchString(name+".png"), fetch.Name(name); got != want {
+			t.Errorf("%q: a still's name = %v, a program's = %v", name, got, want)
+		}
+	}
+	if stillName.MatchString("puttxpng") || stillName.MatchString("putt.png.bak") {
+		t.Error("a still's name need not end in .png")
 	}
 }
