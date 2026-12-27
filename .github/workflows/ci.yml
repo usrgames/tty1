@@ -101,6 +101,7 @@ jobs:
       # there, then uninstalled. The machine is thrown away, so the PATH here is the real one. The
       # tests above never write to it.
       - name: uninstall takes tty1 off the PATH, and nothing else
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"

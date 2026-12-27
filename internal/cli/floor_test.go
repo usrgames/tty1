@@ -237,12 +237,12 @@ func TestAGameIsPlayedFromTheFloorAndTheFloorComesBack(t *testing.T) {
 	ends <- ended{err: errors.New("exec format error")}
 
 	// The floor again, saying why, and lit: started is started.
-	time.Sleep(300 * time.Millisecond)
+	floorAgain(keys)
 	for _, status := range []int{-1, 2, 0} {
 		keys.WriteString("\r")
 		<-started
 		ends <- ended{status: status}
-		time.Sleep(300 * time.Millisecond)
+		floorAgain(keys)
 	}
 	keys.WriteString("q")
 	select {
@@ -1123,7 +1123,7 @@ func TestTheGlassIsHeldAcrossAGamesStart(t *testing.T) {
 				t.Fatalf("game %d did not start", i)
 			}
 		}
-		time.Sleep(300 * time.Millisecond)
+		floorAgain(keys)
 	}
 	keys.WriteString("q")
 	if s := <-status; s != 0 {
@@ -1258,6 +1258,7 @@ func TestAGameByNameOnATerminalGoesThroughItsCard(t *testing.T) {
 		started = true
 		return 3, nil
 	}
+	floorAgain(keys)
 	keys.WriteString("\x1b")
 	if status := w.app.Run(context.Background(), []string{"rustwake"}); status != 0 || started {
 		t.Errorf("Esc on the card: wanted status 0 and no game, got %d, started %v", status, started)

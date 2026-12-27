@@ -36,6 +36,14 @@ func TestMain(m *testing.M) {
 	os.Exit(status)
 }
 
+// tty1 returns the real program, ready to be started with these arguments and this environment
+// on top of the test's own.
+func tty1(env []string, args ...string) *exec.Cmd {
+	cmd := exec.Command(os.Args[0], args...)
+	cmd.Env = append(append(os.Environ(), "TTY1_TEST_BE_TTY1=1"), env...)
+	return cmd
+}
+
 // doctorOn runs `tty1 doctor` on a pseudo-terminal 100 by 30 whose other end sends answer once it
 // has been asked, as a terminal would, and returns the exit status and all the terminal was sent.
 func doctorOn(t *testing.T, answer string, env ...string) (int, string) {

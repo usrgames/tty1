@@ -65,7 +65,7 @@ func floorUntilQ(t *testing.T, w *world, out io.Writer, games int) int {
 		case <-time.After(10 * time.Second):
 			t.Fatal("no game started")
 		}
-		time.Sleep(300 * time.Millisecond) // the floor again
+		floorAgain(typed)
 	}
 	typed.WriteString("q")
 	select {

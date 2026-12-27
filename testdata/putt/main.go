@@ -12,7 +12,7 @@ import (
 func main() {
 	caught := make(chan os.Signal, 1)
 	signal.Notify(caught, os.Interrupt)
-	fmt.Printf("ready %q floor=%s\n", os.Args[1:], os.Getenv("TTY1_FLOOR"))
+	fmt.Printf("\r\nready %q floor=%s\r\n", os.Args[1:], os.Getenv("TTY1_FLOOR"))
 	select {
 	case <-caught:
 		time.Sleep(300 * time.Millisecond)

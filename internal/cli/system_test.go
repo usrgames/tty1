@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // posix says whether the tests run where a file has an owner's mode, a program can be a script and
@@ -53,6 +54,16 @@ var shell = sync.OnceValues(func() (string, error) {
 	sh, err := os.ReadFile(file)
 	return string(sh), err
 })
+
+// floorAgain gives the floor time to come back after a game. On Windows what it read the keys with
+// before the game still waits on a pipe, which nothing there can stop, and takes the next key: one
+// is typed for it. It is not so on a console.
+func floorAgain(keys *os.File) {
+	time.Sleep(300 * time.Millisecond)
+	if !posix {
+		keys.WriteString("\x00")
+	}
+}
 
 // programName matches the entry of an archive that holds its program.
 var programName = regexp.MustCompile(`^(\./)?[a-z][a-z0-9]*$`)
