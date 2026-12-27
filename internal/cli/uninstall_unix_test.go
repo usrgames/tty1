@@ -27,7 +27,7 @@ func TestUninstallRemovesEverythingTty1Made(t *testing.T) {
 		fit("  the games, pictures and settings in "+home+"/.local/share/tty1") + "\n" +
 		fit("  tty1 itself, at "+home+"/.local/bin/tty1") + "\n" +
 		fit("  the line the installer added to "+home+"/.zshrc") + "\n\n" +
-		"It signs kyro out here. The account stays: to delete it too,\nrun tty1 account delete first.\n\n" +
+		"It signs mira out here. The account stays: to delete it too,\nrun tty1 account delete first.\n\n" +
 		"Type yes to go on: Signed out.\n" + comeBack
 	if status != 0 || out != want || errs != "" {
 		t.Errorf("uninstall = %d %q\n%s\nwant\n%s", status, errs, out, want)

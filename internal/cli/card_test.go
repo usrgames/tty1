@@ -9,7 +9,7 @@ import (
 // The week's card as the arcade deals it: its dates, how many of its boxes are punched, each box
 // by game and stamp, and what a box pays, nothing until the card pays.
 func TestCardShowsTheWeeksBoxesAndWhatABoxPays(t *testing.T) {
-	w, f := signedInAs(t, "kyro")
+	w, f := signedInAs(t, "mira")
 	boxes := "This week's card, 7 Dec to 13 Dec (UTC)   3 of 8\n\n" +
 		"●  round      played\n" +
 		"●  round      par\n" +
@@ -41,7 +41,7 @@ func TestCardShowsTheWeeksBoxesAndWhatABoxPays(t *testing.T) {
 // A week the arcade deals no card, a card the player turned off, and an arcade from before the
 // card each say so in a line, and none of them is a failure.
 func TestNoCardAnOffCardAndAnArcadeWithoutOneAreSaidSo(t *testing.T) {
-	w, f := signedInAs(t, "kyro")
+	w, f := signedInAs(t, "mira")
 	for name, c := range map[string]struct {
 		change func()
 		want   string
@@ -64,7 +64,7 @@ func TestNoCardAnOffCardAndAnArcadeWithoutOneAreSaidSo(t *testing.T) {
 // --off and --on set the player's choice at the arcade, with their session alone, and say what
 // it does; the card shows it.
 func TestCardOffAndOnSetTheChoice(t *testing.T) {
-	w, f := signedInAs(t, "kyro")
+	w, f := signedInAs(t, "mira")
 	status, out, _ := w.run("card", "--off")
 	if want := "Your card is off. Runs punch no boxes, and the card pays nothing.\ntty1 card --on turns it on again.\n"; status != 0 || out != want {
 		t.Errorf("card --off = %d %q, want %q", status, out, want)

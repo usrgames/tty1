@@ -70,8 +70,8 @@ func TestWhatIsNotTheArcadesAnswerIsNoAnswer(t *testing.T) {
 		"the edge's page in place of a 503": {http.StatusGatewayTimeout, "<!DOCTYPE html><p>Error code: 503</p>"},
 		"a refusal with no kind":            {http.StatusBadRequest, `{"error":"no"}`},
 		"a redirect":                        {http.StatusFound, ""},
-		"a session that is no token":        {http.StatusOK, `{"token":"x","handle":"kyro"}`},
-		"a session with a bad handle":       {http.StatusOK, `{"token":"` + token + `","handle":"Kyro!"}`},
+		"a session that is no token":        {http.StatusOK, `{"token":"x","handle":"mira"}`},
+		"a session with a bad handle":       {http.StatusOK, `{"token":"` + token + `","handle":"Mira!"}`},
 		"an answer too big":                 {http.StatusOK, `{"token":"` + strings.Repeat("a", maxAnswer) + `"}`},
 	} {
 		c, _ := answering(t, a.status, a.body)
@@ -94,8 +94,8 @@ func TestARedirectIsNotFollowed(t *testing.T) {
 }
 
 func TestACallIsSentAsTheArcadeReadsIt(t *testing.T) {
-	c, got := answering(t, http.StatusOK, `{"handle":"kyro"}`)
-	if h, err := c.Whoami(t.Context(), token); err != nil || h != "kyro" {
+	c, got := answering(t, http.StatusOK, `{"handle":"mira"}`)
+	if h, err := c.Whoami(t.Context(), token); err != nil || h != "mira" {
 		t.Fatalf("Whoami = %q %v", h, err)
 	}
 	r := (*got)[0]
@@ -124,7 +124,7 @@ func TestASessionIsKeptForItsOwnerAlone(t *testing.T) {
 	if _, ok, err := Load(path); ok || err != nil {
 		t.Fatalf("Load with no file = %v %v, want no one signed in", ok, err)
 	}
-	s := Session{Relay: "https://relay.usr.games", Handle: "kyro", Token: token}
+	s := Session{Relay: "https://relay.usr.games", Handle: "mira", Token: token}
 	if err := Save(path, s); err != nil {
 		t.Fatal(err)
 	}
@@ -143,9 +143,9 @@ func TestASessionIsKeptForItsOwnerAlone(t *testing.T) {
 
 	for name, body := range map[string]string{
 		"not JSON":            "token=" + token,
-		"another relay shape": `{"relay":"http://10.0.0.2","handle":"kyro","token":"` + token + `"}`,
+		"another relay shape": `{"relay":"http://10.0.0.2","handle":"mira","token":"` + token + `"}`,
 		"a bad handle":        `{"relay":"https://relay.usr.games","handle":"../x","token":"` + token + `"}`,
-		"a bad token":         `{"relay":"https://relay.usr.games","handle":"kyro","token":"a\r\nb"}`,
+		"a bad token":         `{"relay":"https://relay.usr.games","handle":"mira","token":"a\r\nb"}`,
 	} {
 		os.WriteFile(path, []byte(body), 0o600)
 		if _, _, err := Load(path); err == nil {
@@ -163,14 +163,14 @@ func TestASessionIsKeptForItsOwnerAlone(t *testing.T) {
 
 func TestATokenForPlayingIsHeldToItsShape(t *testing.T) {
 	good := "p1." + strings.Repeat("a", 54) + "." + strings.Repeat("b", 43)
-	c, got := answering(t, http.StatusOK, `{"token":"`+good+`","handle":"kyro"}`)
-	if p, err := c.Play(t.Context(), token); err != nil || p.Token != good || p.Handle != "kyro" {
+	c, got := answering(t, http.StatusOK, `{"token":"`+good+`","handle":"mira"}`)
+	if p, err := c.Play(t.Context(), token); err != nil || p.Token != good || p.Handle != "mira" {
 		t.Errorf("Play = %+v %v", p, err)
 	}
 	if r := (*got)[0]; r.Method != "POST" || r.URL.Path != "/v2/play" || r.Header.Get("Authorization") != "Bearer "+token {
 		t.Errorf("sent %s %s with %v", r.Method, r.URL.Path, r.Header)
 	}
-	for _, body := range []string{`{"token":"` + token + `","handle":"kyro"}`, `{"token":"p1.x.y","handle":"kyro"}`, `{"token":"` + good + `","handle":"Kyro!"}`} {
+	for _, body := range []string{`{"token":"` + token + `","handle":"mira"}`, `{"token":"p1.x.y","handle":"mira"}`, `{"token":"` + good + `","handle":"Mira!"}`} {
 		c, _ := answering(t, http.StatusOK, body)
 		if _, err := c.Play(t.Context(), token); !errors.Is(err, ErrNotAnswering) {
 			t.Errorf("Play answered %s = %v, want ErrNotAnswering", body, err)
@@ -179,9 +179,9 @@ func TestATokenForPlayingIsHeldToItsShape(t *testing.T) {
 }
 
 func TestABoardIsHeldToItsShape(t *testing.T) {
-	c, got := answering(t, http.StatusOK, `{"day":"2026-11-30","board":[{"rank":1,"handle":"ana","score":9}],"you":{"rank":14,"handle":"kyro","score":25}}`)
+	c, got := answering(t, http.StatusOK, `{"day":"2026-11-30","board":[{"rank":1,"handle":"ana","score":9}],"you":{"rank":14,"handle":"mira","score":25}}`)
 	b, err := c.Scores(t.Context(), token, "breakshot")
-	if err != nil || b.Day != "2026-11-30" || len(b.Board) != 1 || b.Board[0] != (Placing{1, "ana", 9, ""}) || b.You == nil || *b.You != (Placing{14, "kyro", 25, ""}) {
+	if err != nil || b.Day != "2026-11-30" || len(b.Board) != 1 || b.Board[0] != (Placing{1, "ana", 9, ""}) || b.You == nil || *b.You != (Placing{14, "mira", 25, ""}) {
 		t.Errorf("Scores = %+v %v", b, err)
 	}
 	if r := (*got)[0]; r.Method != "GET" || r.URL.Path != "/v2/scores/breakshot" || r.Header.Get("Authorization") != "Bearer "+token {
@@ -192,7 +192,7 @@ func TestABoardIsHeldToItsShape(t *testing.T) {
 		`{"day":"2026-11-30","board":[{"rank":1,"handle":"Ana!","score":9}]}`,
 		`{"day":"2026-11-30","board":[{"rank":0,"handle":"ana","score":9}]}`,
 		`{"day":"2026-11-30","board":[{"rank":1,"handle":"ana","score":0}]}`,
-		`{"day":"2026-11-30","board":[],"you":{"rank":1,"handle":"kyro\u001b","score":9}}`,
+		`{"day":"2026-11-30","board":[],"you":{"rank":1,"handle":"mira\u001b","score":9}}`,
 	} {
 		c, _ := answering(t, http.StatusOK, body)
 		if _, err := c.Scores(t.Context(), token, "breakshot"); !errors.Is(err, ErrNotAnswering) {
@@ -202,12 +202,12 @@ func TestABoardIsHeldToItsShape(t *testing.T) {
 }
 
 func TestTicketsAreHeldToTheirShape(t *testing.T) {
-	c, _ := answering(t, http.StatusOK, `{"handle":"kyro","since":"2026-11-29","games":[],"plan":"","tickets":17}`)
-	if p, err := c.ProfileOf(t.Context(), token, "kyro"); err != nil || p.Tickets == nil || *p.Tickets != 17 {
+	c, _ := answering(t, http.StatusOK, `{"handle":"mira","since":"2026-11-29","games":[],"plan":"","tickets":17}`)
+	if p, err := c.ProfileOf(t.Context(), token, "mira"); err != nil || p.Tickets == nil || *p.Tickets != 17 {
 		t.Errorf("ProfileOf with tickets = %+v %v", p, err)
 	}
-	c, _ = answering(t, http.StatusOK, `{"handle":"kyro","since":"2026-11-29","games":[],"plan":"","tickets":-1}`)
-	if _, err := c.ProfileOf(t.Context(), token, "kyro"); !errors.Is(err, ErrNotAnswering) {
+	c, _ = answering(t, http.StatusOK, `{"handle":"mira","since":"2026-11-29","games":[],"plan":"","tickets":-1}`)
+	if _, err := c.ProfileOf(t.Context(), token, "mira"); !errors.Is(err, ErrNotAnswering) {
 		t.Errorf("ProfileOf with tickets below none = %v, want ErrNotAnswering", err)
 	}
 }
@@ -363,11 +363,11 @@ func TestRedeemSendsThePriceShownAndUseOnlyAKindAndAName(t *testing.T) {
 
 func TestMarksTitlesAndUsesAreHeldToTheirShapes(t *testing.T) {
 	good := "p1." + strings.Repeat("a", 54) + "." + strings.Repeat("b", 43)
-	c, _ := answering(t, http.StatusOK, `{"token":"`+good+`","handle":"kyro","uses":{"felt":"blue","cue":"maple","Bad Kind":"x","hat":"A,B=C"}}`)
+	c, _ := answering(t, http.StatusOK, `{"token":"`+good+`","handle":"mira","uses":{"felt":"blue","cue":"maple","Bad Kind":"x","hat":"A,B=C"}}`)
 	if p, err := c.Play(t.Context(), token); err != nil || fmt.Sprint(p.Uses) != "map[cue:maple felt:blue]" {
 		t.Errorf("Play's uses = %v %v, want only pairs of a kind and a name", p.Uses, err)
 	}
-	c, _ = answering(t, http.StatusOK, `{"token":"`+good+`","handle":"kyro"}`)
+	c, _ = answering(t, http.StatusOK, `{"token":"`+good+`","handle":"mira"}`)
 	if p, err := c.Play(t.Context(), token); err != nil || len(p.Uses) != 0 {
 		t.Errorf("Play with no uses = %v %v, want none and no error: an arcade from before prizes", p.Uses, err)
 	}
@@ -390,7 +390,7 @@ func TestMarksTitlesAndUsesAreHeldToTheirShapes(t *testing.T) {
 	if who, err := c.Who(t.Context(), token); err != nil || len(who) != 2 || who[0].Mark != "♠" || who[1].Mark != "" {
 		t.Errorf("Who = %+v %v, want the spade, and no mark for one tty1 does not print", who, err)
 	}
-	c, _ = answering(t, http.StatusOK, `{"day":"2026-11-30","board":[{"rank":1,"handle":"ana","score":9,"mark":"♠"},{"rank":2,"handle":"kyro","score":10,"mark":"🎱"}],"you":{"rank":2,"handle":"kyro","score":10,"mark":"🎱"}}`)
+	c, _ = answering(t, http.StatusOK, `{"day":"2026-11-30","board":[{"rank":1,"handle":"ana","score":9,"mark":"♠"},{"rank":2,"handle":"mira","score":10,"mark":"🎱"}],"you":{"rank":2,"handle":"mira","score":10,"mark":"🎱"}}`)
 	if b, err := c.Scores(t.Context(), token, "breakshot"); err != nil || b.Board[0].Mark != "♠" || b.Board[1].Mark != "" || b.You.Mark != "" || b.Board[1] != *b.You {
 		t.Errorf("Scores = %+v %v, want the spade, no mark tty1 does not print, and your row still yours", b, err)
 	}
@@ -431,7 +431,7 @@ func TestAValueOfAnotherTypeIsLeftOutAndTheRestStillReads(t *testing.T) {
 		`null`:         "map[]",
 		`{"felt":"x"}`: "map[felt:x]",
 	} {
-		c, _ := answering(t, http.StatusOK, `{"token":"`+good+`","handle":"kyro","uses":`+uses+`}`)
+		c, _ := answering(t, http.StatusOK, `{"token":"`+good+`","handle":"mira","uses":`+uses+`}`)
 		if p, err := c.Play(t.Context(), token); err != nil || p.Token != good || fmt.Sprint(p.Uses) != want {
 			t.Errorf("Play with the uses %s = %v %v, want the token and %s", uses, p.Uses, err, want)
 		}
@@ -442,9 +442,9 @@ func TestAValueOfAnotherTypeIsLeftOutAndTheRestStillReads(t *testing.T) {
 		if who, err := c.Who(t.Context(), token); err != nil || len(who) != 2 || who[0] != (Present{"ana", "", "breakshot", "lobby"}) || who[1].Mark != "♠" {
 			t.Errorf("Who with the mark %s = %+v %v, want ana with no mark and bob with the spade", odd, who, err)
 		}
-		c, _ = answering(t, http.StatusOK, `{"day":"2026-11-30","board":[{"rank":1,"handle":"ana","score":9,"mark":"♠"},{"rank":2,"handle":"kyro","score":10,"mark":`+odd+`}],"you":{"rank":2,"handle":"kyro","score":10,"mark":`+odd+`}}`)
-		if b, err := c.Scores(t.Context(), token, "breakshot"); err != nil || len(b.Board) != 2 || b.Board[0].Mark != "♠" || b.Board[1] != (Placing{2, "kyro", 10, ""}) || b.You == nil || *b.You != b.Board[1] {
-			t.Errorf("Scores with the mark %s = %+v %v, want the board, kyro with no mark, and your row still yours", odd, b, err)
+		c, _ = answering(t, http.StatusOK, `{"day":"2026-11-30","board":[{"rank":1,"handle":"ana","score":9,"mark":"♠"},{"rank":2,"handle":"mira","score":10,"mark":`+odd+`}],"you":{"rank":2,"handle":"mira","score":10,"mark":`+odd+`}}`)
+		if b, err := c.Scores(t.Context(), token, "breakshot"); err != nil || len(b.Board) != 2 || b.Board[0].Mark != "♠" || b.Board[1] != (Placing{2, "mira", 10, ""}) || b.You == nil || *b.You != b.Board[1] {
+			t.Errorf("Scores with the mark %s = %+v %v, want the board, mira with no mark, and your row still yours", odd, b, err)
 		}
 		c, _ = answering(t, http.StatusOK, `{"handle":"ana","mark":`+odd+`,"title":`+odd+`,"since":"2026-11-29","games":[{"game":"breakshot","matches":2}],"plan":"rack them","tickets":17}`)
 		if p, err := c.ProfileOf(t.Context(), token, "ana"); err != nil || p.Mark != "" || p.Title != "" || p.Handle != "ana" || len(p.Games) != 1 || p.Plan != "rack them" || p.Tickets == nil || *p.Tickets != 17 {
@@ -458,7 +458,7 @@ func TestAValueOfAnotherTypeIsLeftOutAndTheRestStillReads(t *testing.T) {
 		"scores":  `{"day":"2026-11-30","board":[{"rank":"first","handle":"ana","score":9}]}`,
 		"profile": `{"handle":"ana","since":"2026-11-29","games":[],"plan":"","tickets":"many"}`,
 		"prizes":  `{"tickets":"many","prizes":[]}`,
-		"play":    `{"token":7,"handle":"kyro"}`,
+		"play":    `{"token":7,"handle":"mira"}`,
 	} {
 		c, _ := answering(t, http.StatusOK, body)
 		var err error
