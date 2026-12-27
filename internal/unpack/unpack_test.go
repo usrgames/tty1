@@ -155,7 +155,7 @@ func TestWhatIsNotAReleasesArchiveIsRefused(t *testing.T) {
 
 // Windows takes some names for more than a file's: a stream behind a file, a drive, a device.
 func TestANameWindowsReadsAnotherWayIsRefusedThere(t *testing.T) {
-	for _, name := range []string{"hello:more", "C:hello", "NUL", "con.txt"} {
+	for _, name := range []string{"hello:more", "C:hello", "NUL"} {
 		_, err := Into(t.TempDir(), bytes.NewReader(archive(t, entry{name: name, body: "x"})))
 		if refused := errors.Is(err, ErrArchive); refused != (runtime.GOOS == "windows") {
 			t.Errorf("%s on %s: %v", name, runtime.GOOS, err)

@@ -238,6 +238,9 @@ func TestUninstallRemovesNothingWithoutAYes(t *testing.T) {
 // Windows keeps the file of a program that runs, so there uninstall ends by naming what is left to
 // delete: tty1's folder, or its file alone where the folder holds anything else.
 func TestUninstallOnWindowsNamesWhatIsLeft(t *testing.T) {
+	if leftover("linux", ".tty1-old-7") {
+		t.Error("a file no tty1 leaves on Linux is taken for one")
+	}
 	const back = "\nTo come back:\nirm https://usr.games/install.ps1 | iex\n"
 	for remains, beside := range map[string]string{"folder": ".tty1-old-7.exe", "file": "mine.exe"} {
 		w, _, home := atHome(t)

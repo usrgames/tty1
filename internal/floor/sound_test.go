@@ -465,6 +465,9 @@ func TestASoundIsPlayedOnlyWhereItIsHeard(t *testing.T) {
 		{"PULSE_SERVER, one pulse would panic on", "linux", map[string]string{"PULSE_SERVER": "{" + host + " unix:" + sock}, false},
 		{"PULSE_SERVER, one pulse would panic on after a server", "linux", map[string]string{"PULSE_SERVER": "unix:" + sock + " {" + host}, false},
 	} {
+		if c.goos == "linux" && runtime.GOOS == "windows" {
+			continue // a path there starts with a drive, which PULSE_SERVER does not take for one
+		}
 		if got := audible(c.goos, func(k string) string { return c.env[k] }); got != c.want {
 			t.Errorf("%s: wanted %v, got %v", c.what, c.want, got)
 		}
