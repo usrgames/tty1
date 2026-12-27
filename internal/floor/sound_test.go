@@ -449,6 +449,8 @@ func TestASoundIsPlayedOnlyWhereItIsHeard(t *testing.T) {
 	}{
 		{"macOS", "darwin", nil, true},
 		{"macOS over SSH", "darwin", map[string]string{"SSH_TTY": "/dev/ttys001"}, false},
+		{"Windows", "windows", nil, true},
+		{"Windows over SSH", "windows", map[string]string{"SSH_CONNECTION": "x"}, false},
 		{"Linux, no server", "linux", nil, false},
 		{"Linux, the runtime dir's server", "linux", map[string]string{"XDG_RUNTIME_DIR": run}, true},
 		{"Linux over SSH, a server", "linux", map[string]string{"XDG_RUNTIME_DIR": run, "SSH_CONNECTION": "x"}, false},

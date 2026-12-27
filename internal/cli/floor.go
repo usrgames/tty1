@@ -52,7 +52,7 @@ const slowAnswer = 150 * time.Millisecond
 // and when the game ends the floor opens again on it, until the player quits. screen is how Run
 // reaches the terminal, left empty for this process's own.
 func (a *App) Floor(ctx context.Context, screen engine.Config) int {
-	colours := floor.ColoursOf(a.env("NO_COLOR"), a.env("COLORTERM"))
+	colours := floor.ColoursOf(a.OS, a.env("NO_COLOR"), a.env("COLORTERM"))
 	screen.FPS, screen.Colors = 60, engine.ColorsTrue
 	if colours == floor.Palette256 {
 		screen.Colors = engine.Colors256
@@ -225,7 +225,7 @@ var errHeld = errors.New("A signal came before the game started.")
 // ends with the game's exit status, as tty1 run would. Esc, Ctrl-C or a signal on the card goes
 // back to the shell, with status 0.
 func (a *App) onCard(ctx context.Context, t engine.Terminal, slow bool, name, program string) int {
-	colours := floor.ColoursOf(a.env("NO_COLOR"), a.env("COLORTERM"))
+	colours := floor.ColoursOf(a.OS, a.env("NO_COLOR"), a.env("COLORTERM"))
 	screen := engine.Config{FPS: 60, Colors: engine.ColorsTrue, Input: a.In, Output: a.Out}
 	if colours == floor.Palette256 {
 		screen.Colors = engine.Colors256

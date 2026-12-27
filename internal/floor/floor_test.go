@@ -1046,7 +1046,8 @@ func TestTheVoicesFollowTheColourMode(t *testing.T) {
 	if c := tr.fb.At(1, 1); c.Foreground != pal256[plain] {
 		t.Errorf("wanted the sign in the palette's green, got %+v", c)
 	}
-	if ColoursOf("1", "truecolor") != None || ColoursOf("", "24bit") != True || ColoursOf("", "") != Palette256 {
+	if ColoursOf("linux", "1", "truecolor") != None || ColoursOf("linux", "", "24bit") != True || ColoursOf("linux", "", "") != Palette256 ||
+		ColoursOf("windows", "", "") != True || ColoursOf("windows", "1", "") != None {
 		t.Error("the colour mode is not the environment's")
 	}
 }

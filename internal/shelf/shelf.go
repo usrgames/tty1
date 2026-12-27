@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"sort"
 )
@@ -22,7 +23,8 @@ import (
 type Shelf struct{ dir string }
 
 // Find returns the shelf's place: $TTY1_HOME if it is set, else tty1 under $XDG_DATA_HOME, else
-// ~/.local/share/tty1, on a Mac as on Linux, since that is where a terminal's programs keep theirs.
+// ~/.local/share/tty1, on a Mac as on Linux, since that is where a terminal's programs keep theirs,
+// and %LOCALAPPDATA%\tty1 on Windows.
 func Find(getenv func(string) string) (Shelf, error) {
 	if dir := getenv("TTY1_HOME"); dir != "" {
 		return At(dir)
@@ -30,11 +32,23 @@ func Find(getenv func(string) string) (Shelf, error) {
 	if dir := getenv("XDG_DATA_HOME"); filepath.IsAbs(dir) {
 		return At(filepath.Join(dir, "tty1"))
 	}
-	home, err := os.UserHomeDir()
+	find, under := os.UserHomeDir, filepath.Join(".local", "share", "tty1")
+	if runtime.GOOS == "windows" {
+		find, under = os.UserCacheDir, "tty1"
+	}
+	home, err := find()
 	if err != nil {
 		return Shelf{}, fmt.Errorf("tty1 keeps its games under your home folder, and could not find it: %w", err)
 	}
-	return At(filepath.Join(home, ".local", "share", "tty1"))
+	return At(filepath.Join(home, under))
+}
+
+// File returns the name of the file a program is in. Windows starts only a file that ends in .exe.
+func File(program string) string {
+	if runtime.GOOS == "windows" {
+		return program + ".exe"
+	}
+	return program
 }
 
 // At returns the shelf in the folder dir, which need not exist yet.
@@ -69,7 +83,7 @@ func (s Shelf) Version(name string) (string, bool) {
 
 // Program returns the path of an installed game's program.
 func (s Shelf) Program(name string) (string, bool) {
-	path := filepath.Join(s.game(name), name)
+	path := filepath.Join(s.game(name), File(name))
 	info, err := os.Stat(path)
 	if _, installed := s.Version(name); !installed || err != nil || !info.Mode().IsRegular() {
 		return "", false
@@ -174,7 +188,7 @@ func (s Shelf) Stage() (string, error) {
 // old folder is moved aside, the new one moved in, and only then is the old one removed. If the
 // new one cannot be moved in, the old one is moved back.
 func (s Shelf) Put(name, staged string, manifest []byte) error {
-	if info, err := os.Stat(filepath.Join(staged, name)); err != nil || !info.Mode().IsRegular() {
+	if info, err := os.Stat(filepath.Join(staged, File(name))); err != nil || !info.Mode().IsRegular() {
 		return fmt.Errorf("the archive holds no program named %s", name)
 	}
 	if err := os.WriteFile(filepath.Join(staged, "manifest.json"), manifest, 0o644); err != nil {

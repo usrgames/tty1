@@ -440,8 +440,8 @@ func TestANewPlayerSignsUpAndStaysSignedIn(t *testing.T) {
 	if strings.Contains(string(data), "example.com") {
 		t.Errorf("the session file holds the email: %s", data)
 	}
-	if info, _ := os.Stat(w.app.Shelf.Session()); info.Mode().Perm() != 0o600 {
-		t.Errorf("the session file's mode = %v, want 0600", info.Mode().Perm())
+	if !ownersAlone(t, w.app.Shelf.Session()) {
+		t.Error("the session file's mode is not 0600")
 	}
 	if status, out, _ := w.run("whoami"); status != 0 || out != "kyro\n" {
 		t.Errorf("whoami = %d %q, want kyro", status, out)
@@ -562,7 +562,7 @@ func TestLogoutTheArcadeRefusedSaysItCouldNotBeTold(t *testing.T) {
 func TestOnlyLogoutUsesASessionOthersCanRead(t *testing.T) {
 	w, f := signedInAs(t, "kyro")
 	path := w.app.Shelf.Session()
-	os.Chmod(path, 0o644)
+	othersCanRead(t, path)
 	calls := len(f.calls)
 	refused := path + " can be read by others on this machine, so tty1 will not use it; tty1 logout ends the session it holds and removes it. "
 	for _, command := range [][]string{{"whoami"}, {"who"}, {"profile"}, {"plan"}, {"scores", "breakshot"}, {"prizes"}, {"redeem", "mark", "dot"}, {"use", "mark", "dot"}, {"account", "delete"}, {"login"}} {
@@ -589,7 +589,7 @@ func TestOnlyLogoutUsesASessionOthersCanRead(t *testing.T) {
 // With the arcade gone, a session file others can read is removed as any other is.
 func TestLogoutOfASessionOthersCanReadWithTheArcadeGone(t *testing.T) {
 	w, f := signedInAs(t, "kyro")
-	os.Chmod(w.app.Shelf.Session(), 0o644)
+	othersCanRead(t, w.app.Shelf.Session())
 	f.srv.Close()
 	if status, out, _ := w.run("logout"); status != 0 || unfit(out) != "Signed out here. The arcade could not be reached, so tty1 cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused. " {
 		t.Errorf("logout with the arcade gone = %d %q", status, out)
@@ -605,7 +605,7 @@ func TestLogoutSendsASessionOthersCanReadNowhereElse(t *testing.T) {
 	if err := arcade.Save(w.app.Shelf.Session(), arcade.Session{Relay: "https://relay.example.invalid", Handle: "kyro", Token: strings.Repeat("a", 43)}); err != nil {
 		t.Fatal(err)
 	}
-	os.Chmod(w.app.Shelf.Session(), 0o644)
+	othersCanRead(t, w.app.Shelf.Session())
 	if status, _, errs := w.run("logout"); status != 1 || !strings.Contains(unfit(errs), "Signed in as kyro at https://relay.example.invalid, not at "+f.srv.URL) {
 		t.Errorf("logout of a session at another relay = %d %q", status, errs)
 	}
@@ -705,11 +705,15 @@ func TestOnlyTheWayBackToTheArcadeIsAdvised(t *testing.T) {
 func TestASessionThatCannotBeKeptIsEndedAtTheArcade(t *testing.T) {
 	w, f := signingIn(t)
 	dir := w.app.Shelf.Dir()
-	if err := os.MkdirAll(dir, 0o500); err != nil {
-		t.Fatal(err)
+	if posix {
+		if err := os.MkdirAll(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		os.Chmod(dir, 0o500)
+		t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	} else {
+		put(t, dir, "a file where the folder would be")
 	}
-	os.Chmod(dir, 0o500)
-	t.Cleanup(func() { os.Chmod(dir, 0o755) })
 	w.answers("player@example.com", "123456", "kyro")
 	if status, _, errs := w.run("login"); status != 1 || !strings.HasPrefix(errs, "The session could not be kept, so tty1 signed out again") {
 		t.Errorf("login with the folder unwritable = %d %q", status, errs)

@@ -79,3 +79,50 @@ jobs:
           persist-credentials: false
       - name: the studio's standard
         run: sh .standard/standard/check.sh program tty1
+
+  # The tests on Windows, where tty1 replaces itself, finds its folder and runs a game in ways of its
+  # own. Without the race detector, which make check has.
+  windows:
+    name: test (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.27"
+      - run: go test ./...
+      # tty1 as a player has it: put where the installer puts it, on the PATH as the installer puts it
+      # there, then uninstalled. The machine is thrown away, so the PATH here is the real one. The
+      # tests above never write to it.
+      - name: uninstall takes tty1 off the PATH, and nothing else
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $bin = "$env:RUNNER_TEMP\local\Programs\tty1"
+          go build -ldflags "-X main.version=v0.0.1" -o "$bin\tty1.exe" .
+          if ($LASTEXITCODE) { exit 1 }
+          $env:LOCALAPPDATA = "$env:RUNNER_TEMP\local"
+          $env:TTY1_SITE = $env:TTY1_RELEASES = $env:TTY1_RELAY = "http://127.0.0.1:9"
+          New-Item -ItemType Directory "$env:LOCALAPPDATA\tty1" | Out-Null
+          Set-Content "$env:LOCALAPPDATA\tty1\floor.json" "{}"
+          $key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Environment", $true)
+          $raw = [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames
+          foreach ($kind in "ExpandString", "String") {
+            $others = '%USERPROFILE%\bin;C:\Tools\;;C:\tools'
+            $key.SetValue("Path", "$bin;$others", $kind)
+            $said = "yes" | & "$bin\tty1.exe" uninstall
+            if ($LASTEXITCODE) { exit 1 }
+            $said
+            $path = $key.GetValue("Path", $null, $raw)
+            if ($path -cne $others -or $key.GetValueKind("Path") -ne $kind) { throw "the PATH is now $path, a $($key.GetValueKind("Path"))" }
+            if ($said -notcontains $bin) { throw "it does not name $bin" }
+          }
+          if (Test-Path "$env:LOCALAPPDATA\tty1") { throw "what tty1 kept is still there" }
+          if ((Get-ChildItem -Force $bin).Name -ne "tty1.exe") { throw "something is left beside tty1" }
+          Remove-Item -Recurse $bin

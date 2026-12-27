@@ -11,16 +11,18 @@ import (
 
 // man shows a manual page with the machine's own man, which takes tty1's place as a game does:
 // the page an installed game's archive held, or tty1's own, which is built into the program.
-// It needs no network.
+// It needs no network. Windows has no man, so there it says where the site shows the page.
 func (a *App) man(rest []string) error {
 	name := "tty1"
 	if len(rest) == 1 {
 		name = rest[0]
 	}
 	var page string
+	program := name // whose page it is
 	switch {
 	case !fetch.Name(name):
 		return fmt.Errorf("%q is not the name of a game. tty1 ls lists them.", name)
+	case name == "tty1" && a.OS == "windows": // the site has it
 	case name == "tty1":
 		var err error
 		if page, err = a.ownPage(); err != nil {
@@ -30,14 +32,17 @@ func (a *App) man(rest []string) error {
 		return fmt.Errorf("%s is not a game, and tty1 holds no page for it.", name)
 	default:
 		// A game of a program's is in the program's page.
-		program, installed := a.home(name)
-		if !installed {
+		var installed, ok bool
+		if program, installed = a.home(name); !installed {
 			return fmt.Errorf("%s is not installed, and its manual page comes with it. tty1 install %s brings it home.", name, name)
 		}
-		var ok bool
 		if page, ok = a.Shelf.Manual(program); !ok {
 			return fmt.Errorf("%s came without a manual page.", name)
 		}
+	}
+	if a.OS == "windows" {
+		fmt.Fprintf(a.Out, "The manual for %s is at https://usr.games/man/%s\n", name, program)
+		return nil
 	}
 	man, err := exec.LookPath("man")
 	if err != nil {

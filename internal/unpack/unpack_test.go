@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -73,7 +74,7 @@ func TestAReleasesArchiveIsUnpacked(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !info.Mode().IsRegular() || info.Mode().Perm() != want {
+		if !info.Mode().IsRegular() || runtime.GOOS != "windows" && info.Mode().Perm() != want {
 			t.Errorf("%s: wanted a plain file with mode %o, got %v", name, want, info.Mode())
 		}
 	}
@@ -148,6 +149,16 @@ func TestWhatIsNotAReleasesArchiveIsRefused(t *testing.T) {
 		}
 		if _, err := os.Lstat("/tmp/escaped"); err == nil {
 			t.Fatalf("%s: wrote /tmp/escaped", tt.what)
+		}
+	}
+}
+
+// Windows takes some names for more than a file's: a stream behind a file, a drive, a device.
+func TestANameWindowsReadsAnotherWayIsRefusedThere(t *testing.T) {
+	for _, name := range []string{"hello:more", "C:hello", "NUL", "con.txt"} {
+		_, err := Into(t.TempDir(), bytes.NewReader(archive(t, entry{name: name, body: "x"})))
+		if refused := errors.Is(err, ErrArchive); refused != (runtime.GOOS == "windows") {
+			t.Errorf("%s on %s: %v", name, runtime.GOOS, err)
 		}
 	}
 }

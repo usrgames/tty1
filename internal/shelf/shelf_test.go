@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -18,7 +19,7 @@ func stage(t *testing.T, s Shelf, name, body string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for file, text := range map[string]string{name: body, "LICENSE": "MIT\n"} {
+	for file, text := range map[string]string{File(name): body, "LICENSE": "MIT\n"} {
 		if err := os.WriteFile(filepath.Join(dir, file), []byte(text), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -161,9 +162,9 @@ func TestOnlyAWholeGameCountsAsInstalled(t *testing.T) {
 	// A folder with a program and no manifest, one with a manifest and no program, one whose
 	// manifest names no version, and a stray file.
 	for path, text := range map[string]string{
-		"noman/noman":          "x",
+		File("noman/noman"):    "x",
 		"noprog/manifest.json": string(manifest("v1.0.0")),
-		"nover/nover":          "x",
+		File("nover/nover"):    "x",
 		"nover/manifest.json":  `{"schema": 1}`,
 		"stray":                "x",
 	} {
@@ -180,15 +181,20 @@ func TestOnlyAWholeGameCountsAsInstalled(t *testing.T) {
 
 func TestTheShelfIsWhereThePlayerSaysOrUnderTheirHome(t *testing.T) {
 	home, _ := os.UserHomeDir()
+	kept := filepath.Join(home, ".local", "share", "tty1")
+	if runtime.GOOS == "windows" {
+		kept = filepath.Join(os.Getenv("LocalAppData"), "tty1")
+	}
+	data, games := t.TempDir(), t.TempDir()
 	for _, tt := range []struct {
 		what string
 		env  map[string]string
 		want string
 	}{
-		{"nothing said", nil, filepath.Join(home, ".local", "share", "tty1")},
-		{"XDG_DATA_HOME", map[string]string{"XDG_DATA_HOME": "/data"}, "/data/tty1"},
-		{"an XDG_DATA_HOME that is no full path, which the standard says to ignore", map[string]string{"XDG_DATA_HOME": "data"}, filepath.Join(home, ".local", "share", "tty1")},
-		{"TTY1_HOME, over everything", map[string]string{"TTY1_HOME": "/games", "XDG_DATA_HOME": "/data"}, "/games"},
+		{"nothing said", nil, kept},
+		{"XDG_DATA_HOME", map[string]string{"XDG_DATA_HOME": data}, filepath.Join(data, "tty1")},
+		{"an XDG_DATA_HOME that is no full path, which the standard says to ignore", map[string]string{"XDG_DATA_HOME": "data"}, kept},
+		{"TTY1_HOME, over everything", map[string]string{"TTY1_HOME": games, "XDG_DATA_HOME": data}, games},
 	} {
 		s, err := Find(func(k string) string { return tt.env[k] })
 		if err != nil || s.Dir() != tt.want {
@@ -252,7 +258,7 @@ func TestRowsAreKeptBesideTheirProgram(t *testing.T) {
 	}
 
 	// Rows beside a program that is gone lead nowhere.
-	os.Remove(filepath.Join(s.Dir(), "games", "other", "other"))
+	os.Remove(filepath.Join(s.Dir(), "games", "other", File("other")))
 	if p, ok := s.Row("two"); ok || s.Rows("other") != nil {
 		t.Errorf("wanted no rows and no program found for two once other is gone, got %q and %v", p, s.Rows("other"))
 	}

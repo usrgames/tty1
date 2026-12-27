@@ -220,12 +220,13 @@ func (v Colours) voice(fb *engine.FrameBuffer) {
 }
 
 // ColoursOf is the colour mode the environment asks for: none where NO_COLOR is set to anything,
-// every colour exactly where COLORTERM says the terminal can, and 256 colours otherwise.
-func ColoursOf(noColor, colorTerm string) Colours {
+// every colour exactly where COLORTERM says the terminal can, and 256 colours otherwise. Every
+// console of Windows can, and says so nowhere.
+func ColoursOf(goos, noColor, colorTerm string) Colours {
 	switch {
 	case noColor != "":
 		return None
-	case colorTerm == "truecolor" || colorTerm == "24bit":
+	case goos == "windows" || colorTerm == "truecolor" || colorTerm == "24bit":
 		return True
 	}
 	return Palette256
