@@ -789,6 +789,8 @@ func TestTheYouRowStaysPutAsRowsComeAndGo(t *testing.T) {
 	hold := make(chan struct{})
 	h.hold, h.arcade = hold, arcade.ErrUnreachable
 	tr := open(t, h, t.TempDir(), 120, 40, True)
+	// The line that says so also shows once the stamps fail, which can be before the profile does.
+	profileFailed := func(string) bool { return tr.f.profile.failed }
 	tr.listed(3)
 	tr.to('6', "You", shows("Sign out"))
 	tr.press(engine.KeyDown)
@@ -797,7 +799,7 @@ func TestTheYouRowStaysPutAsRowsComeAndGo(t *testing.T) {
 		t.Fatalf("wanted the Sound row, got %q", on)
 	}
 	close(hold)
-	tr.until("no answer", shows(offlineLine))
+	tr.until("the profile to fail", profileFailed)
 	tr.press(engine.KeyEnter)
 	for range 30 {
 		tr.frame()
@@ -816,6 +818,7 @@ func TestTheYouRowStaysPutAsRowsComeAndGo(t *testing.T) {
 	tr = open(t, h, t.TempDir(), 120, 40, True)
 	tr.listed(3)
 	tr.to('6', "no answer", shows(offlineLine))
+	tr.until("the profile to fail", profileFailed)
 	tr.press(engine.KeyDown) // Sound, under Intro
 	h.mu.Lock()
 	h.arcade = nil
@@ -838,7 +841,7 @@ func TestTheYouRowStaysPutAsRowsComeAndGo(t *testing.T) {
 	tr.listed(3)
 	tr.to('6', "You", shows("Sign out")) // on Plan, the first
 	close(hold)
-	tr.until("no answer", shows(offlineLine))
+	tr.until("the profile to fail", profileFailed)
 	if on := tr.f.youOn(tr.f.youRows()); on != "intro" {
 		t.Errorf("on Plan as it went: wanted Intro, got %q", on)
 	}
