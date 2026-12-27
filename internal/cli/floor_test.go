@@ -977,7 +977,18 @@ func TestTheFloorBecomesAnotherTerminalsPlayers(t *testing.T) {
 	wk := w.floor(120, 40)
 	wk.listed(w, 3)
 	wk.press('6')
-	wk.until("You", func(s string) bool { return strings.Contains(s, "Sign out") })
+	// What the floor asks as ada is answered first: an answer that her session ended would make it
+	// bob's floor before the plan does.
+	wk.until("You", func(s string) bool {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		for _, call := range []string{"stamps", "profile/ada", "scores/rustwake", "scores/putt"} {
+			if !slices.Contains(f.calls, "GET /v2/"+call) {
+				return false
+			}
+		}
+		return strings.Contains(s, "Sign out")
+	})
 	kept := relog(t, w, f)
 	f.set(func() { f.calls = nil })
 	wk.press(engine.KeyEnter)
