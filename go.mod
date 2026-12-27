@@ -3,7 +3,7 @@ module usr.games/tty1
 go 1.26.0
 
 require (
-	glonk.dev v0.20.0
+	glonk.dev v0.21.0
 	golang.org/x/sys v0.50.0
 )
 
