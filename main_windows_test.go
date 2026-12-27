@@ -238,7 +238,7 @@ func start(t *testing.T, args ...string) *terminal {
 	line, err := windows.UTF16PtrFromString(windows.ComposeCommandLine(append([]string{self}, args...)))
 	must(err)
 	var env []uint16
-	for _, v := range append(append(os.Environ(), "TTY1_TEST_BE_TTY1=1", "TTY1_HOME="+home), nowhere...) {
+	for _, v := range append(append(os.Environ(), "TTY1_TEST_BE_TTY1=1", "TTY1_INTRO=still", "TTY1_HOME="+home), nowhere...) {
 		v, err := windows.UTF16FromString(v)
 		must(err)
 		env = append(env, v...)
