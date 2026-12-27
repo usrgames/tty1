@@ -3,6 +3,7 @@ package floor
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -96,8 +97,8 @@ func TestTheFormsFileIsKeptBesideTheFloors(t *testing.T) {
 		t.Error("wanted full on the launch after choosing it")
 	}
 
-	if os.Geteuid() == 0 {
-		return // root writes anywhere
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		return // root writes anywhere, and on Windows a folder has no mode against it
 	}
 	ro := filepath.Join(t.TempDir(), "ro")
 	if err := os.Mkdir(ro, 0o500); err != nil {
@@ -203,8 +204,8 @@ func TestTheIntroIsSetOnYou(t *testing.T) {
 // An intro setting floor.json cannot keep sets the cards' form all the same, by the same rule, for
 // as long as the floor is open.
 func TestAnIntroSetThatCannotBeKeptSetsTheCardsAllTheSame(t *testing.T) {
-	if os.Geteuid() == 0 {
-		t.Skip("root writes anywhere")
+	if os.Geteuid() == 0 || runtime.GOOS == "windows" {
+		t.Skip("root writes anywhere, and on Windows a folder has no mode against it")
 	}
 	tr := open(t, &house{list: three()}, t.TempDir(), 80, 24, True)
 	tr.listed(3)

@@ -14,6 +14,9 @@ import (
 // program for it to call.
 func standInMan(t *testing.T) {
 	t.Helper()
+	if !posix {
+		t.Skip("Windows has no man, and tty1 looks for none there")
+	}
 	dir := t.TempDir()
 	script := "#!/bin/sh\nread first < \"$1\"\necho \"man was handed $1\"\necho \"it begins: $first\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "man"), []byte(script), 0o755); err != nil {
@@ -118,6 +121,7 @@ func TestManShowsAnInstalledGamesPage(t *testing.T) {
 
 func TestWithNoManOnTheMachineItSaysWhereThePageIs(t *testing.T) {
 	w := newWorld(t)
+	w.app.OS = "linux"
 	w.app.Manual = []byte(ownPage)
 	t.Setenv("PATH", t.TempDir())
 	page := filepath.Join(w.app.Shelf.Dir(), "man", "tty1.1")
@@ -127,5 +131,33 @@ func TestWithNoManOnTheMachineItSaysWhereThePageIs(t *testing.T) {
 	}
 	if got, _ := os.ReadFile(page); string(got) != ownPage {
 		t.Errorf("wanted the page there to be read by other means, got %q", got)
+	}
+}
+
+// Windows has no man, so there tty1 man says where the site has the page, a game's under the name
+// of the program that holds it. What it would refuse elsewhere it refuses there.
+func TestOnWindowsManSaysWhereThePageIs(t *testing.T) {
+	w, _ := rowsWorld(t)
+	w.app.OS = "windows"
+	for args, want := range map[string]string{
+		"man":            "The manual for tty1 is at https://usr.games/man/tty1\n",
+		"man tty1":       "The manual for tty1 is at https://usr.games/man/tty1\n",
+		"man merryround": "The manual for merryround is at https://usr.games/man/merryround\n",
+		"man ringroll":   "The manual for ringroll is at https://usr.games/man/merryround\n",
+	} {
+		if status, out, errs := w.run(strings.Fields(args)...); status != 0 || out != want || errs != "" {
+			t.Errorf("tty1 %s = %d %q %q, want %q", args, status, out, errs, want)
+		}
+	}
+	for args, want := range map[string]string{
+		"man breakshot": "breakshot is not installed, and its manual page comes with it. tty1 install breakshot brings it home.\n",
+		"man arcade":    "arcade is not a game, and tty1 holds no page for it.\n",
+	} {
+		if status, out, errs := w.run(strings.Fields(args)...); status != 1 || out != "" || unfit(errs) != unfit(want) {
+			t.Errorf("tty1 %s = %d %q %q, want %q", args, status, out, errs, want)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(w.app.Shelf.Dir(), "man")); err == nil {
+		t.Error("a page was written that nothing there can show")
 	}
 }

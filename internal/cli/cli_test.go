@@ -51,7 +51,7 @@ func newWorld(t *testing.T) *world {
 	if err != nil {
 		t.Fatal(err)
 	}
-	self := filepath.Join(t.TempDir(), "tty1")
+	self := filepath.Join(t.TempDir(), shelf.File("tty1"))
 	if err := os.WriteFile(self, []byte("the tty1 that is running"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ func newWorld(t *testing.T) *world {
 		Net:     fetch.Client{Site: srv.URL, Releases: srv.URL + "/usrgames"},
 		Signers: w.studio.Signers,
 		Now:     time.Now,
-		OS:      "linux", Arch: "amd64",
+		OS:      machine(), Arch: "amd64",
 		Version: "v1.0.0", Released: true, Self: self,
 		// A test cannot give its own process away, so the game is run and its words kept.
 		Exec: func(program string, args, env []string) error {
@@ -104,12 +104,17 @@ type entry struct {
 	link       string
 }
 
+// pack returns the archive a release's is: a script in it is a program on every system, under the
+// name the system's programs have.
 func pack(t *testing.T, entries ...entry) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	tw := tar.NewWriter(gz)
 	for _, e := range entries {
+		if e.kind == 0 && programName.MatchString(e.name) {
+			e.name, e.body = shelf.File(e.name), program(t, e.body)
+		}
 		h := &tar.Header{Name: e.name, Typeflag: e.kind, Linkname: e.link, Mode: 0o755, Size: int64(len(e.body))}
 		if e.kind == 0 {
 			h.Typeflag = tar.TypeReg
@@ -132,7 +137,7 @@ type rel struct {
 	signer       *releasetest.Studio // nil means the world's studio
 	archive      []byte              // nil means a good archive
 	served       []byte              // nil means the archive the manifest names is the one served
-	os           string              // "" means linux
+	os           string              // "" means the world's
 	schema       int                 // 0 means 1
 }
 
@@ -146,7 +151,7 @@ func (w *world) publish(name, version string, r rel) {
 		r.signer = w.studio
 	}
 	if r.os == "" {
-		r.os = "linux"
+		r.os = machine()
 	}
 	if r.schema == 0 {
 		r.schema = 1
@@ -225,7 +230,7 @@ func TestAGameIsBroughtHomeStartedAndKeptCurrent(t *testing.T) {
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if strings.Join(names, " ") != "LICENSE manifest.json rustwake" {
+	if strings.Join(names, " ") != "LICENSE manifest.json "+shelf.File("rustwake") {
 		t.Errorf("wanted the licence, the manifest and the program in the game's folder, got %v", names)
 	}
 }
@@ -247,7 +252,7 @@ func TestAnInstallStopsBeforeAnythingIsPutInPlace(t *testing.T) {
 		{"a version that is none", func(w *world) { w.publish("rustwake", "latest", rel{}) }, "not a version"},
 		{"an older release where the newest should be", func(w *world) { w.publish("rustwake", "v0.0.9", rel{}) }, "does not go back"},
 		{"a pre-release of what is installed", func(w *world) { w.publish("rustwake", "v0.1.0-rc.1", rel{}) }, "does not go back"},
-		{"no build for this machine", func(w *world) { w.publish("rustwake", "v0.2.0", rel{os: "darwin"}) }, "no build for linux"},
+		{"no build for this machine", func(w *world) { w.publish("rustwake", "v0.2.0", rel{os: "darwin"}) }, "no build for " + machine()},
 		{"an archive other than the one the manifest names", func(w *world) { w.publish("rustwake", "v0.2.0", rel{served: good(w)}) }, "not what the release names"},
 		{"an archive cut short on the way", func(w *world) {
 			a := pack(w.t, entry{name: "rustwake", body: strings.Repeat("x", 5000)})
@@ -259,7 +264,7 @@ func TestAnInstallStopsBeforeAnythingIsPutInPlace(t *testing.T) {
 		}, "not what the release names"},
 		{"a release whose archive is missing", func(w *world) {
 			w.publish("rustwake", "v0.2.0", rel{})
-			delete(w.files, "/usrgames/rustwake.6/releases/download/v0.2.0/rustwake_linux_amd64.tar.gz")
+			delete(w.files, "/usrgames/rustwake.6/releases/download/v0.2.0/rustwake_"+machine()+"_amd64.tar.gz")
 		}, "does not hold it"},
 		{"a signed archive that reaches out of its folder", func(w *world) {
 			w.publish("rustwake", "v0.2.0", rel{archive: pack(w.t, entry{name: "rustwake", body: "x"}, entry{name: "../escaped", body: "x"})})
@@ -495,12 +500,13 @@ func TestTty1ReplacesItselfWholeOrNotAtAll(t *testing.T) {
 	}
 	// A new tty1 that runs here and says the version its release names is moved in.
 	newer(w, "v1.1.0", rel{})
-	if status, out, errs := w.run("update"); status != 0 || !strings.Contains(out, "tty1 is now v1.1.0, up from v1.0.0") || read(w) != saying("v1.1.0") {
+	if status, out, errs := w.run("update"); status != 0 || !strings.Contains(out, "tty1 is now v1.1.0, up from v1.0.0") || read(w) != program(t, saying("v1.1.0")) {
 		t.Fatalf("with a newer release out: wanted it replaced, got %d: %s%s and %q", status, out, errs, read(w))
 	}
-	if info, _ := os.Stat(w.app.Self); info.Mode().Perm() != 0o755 {
+	if info, _ := os.Stat(w.app.Self); posix && info.Mode().Perm() != 0o755 {
 		t.Errorf("wanted the new tty1 to be a program, got mode %o", info.Mode().Perm())
 	}
+	w.app.ClearOld() // as the next start does: on Windows the old one is still there
 	if left, _ := os.ReadDir(filepath.Dir(w.app.Self)); len(left) != 1 {
 		t.Errorf("wanted nothing left beside the new tty1, got %d entries in its folder", len(left))
 	}
@@ -542,8 +548,8 @@ func TestTty1ReplacesItselfWholeOrNotAtAll(t *testing.T) {
 			newer(w, "v2.0.0", rel{archive: archive("#!/bin/sh\n/bin/sleep 30\necho tty1 v2.0.0\n")})
 		}, 1, "does not run on this machine"},
 	} {
-		if tt.what == "a folder tty1 may not write in" && os.Geteuid() == 0 {
-			continue // root may write anywhere, so there is no such folder to try
+		if tt.what == "a folder tty1 may not write in" && (os.Geteuid() == 0 || !posix) {
+			continue // root may write anywhere, and Windows has no mode for it: there is no such folder to try
 		}
 		w := newWorld(t)
 		tt.arrange(w)

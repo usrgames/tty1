@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"syscall"
 )
 
 // Session is a player signed in: the relay that signed them in, their handle, and the token that
@@ -27,9 +26,8 @@ const maxSession = 4 << 10
 // but a plain file, is refused, as ssh refuses such a key: its token may already be someone else's.
 // The refusal of one that is not this user's alone is a *NotPrivate.
 func Load(path string) (Session, bool, error) {
-	// O_NOFOLLOW, so that what is checked below is the file at path and not one a link names;
-	// O_NONBLOCK, so that a pipe left there is refused below rather than waited on for ever.
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	// What is checked below is what is at path, and not what a link there names.
+	f, err := os.OpenFile(path, os.O_RDONLY|itself, 0)
 	if errors.Is(err, fs.ErrNotExist) {
 		return Session{}, false, nil
 	}
@@ -44,12 +42,7 @@ func Load(path string) (Session, bool, error) {
 	if !info.Mode().IsRegular() {
 		return Session{}, false, fmt.Errorf("%s is not a plain file, so tty1 will not use it as a session; remove it and sign in again", path)
 	}
-	why := ""
-	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Getuid() {
-		why = "is not yours"
-	} else if info.Mode().Perm()&0o077 != 0 {
-		why = "can be read by others on this machine"
-	}
+	why := others(info)
 	data, err := io.ReadAll(io.LimitReader(f, maxSession+1))
 	var s Session
 	whole := len(data) <= maxSession && json.Unmarshal(data, &s) == nil && Check(s.Relay) == nil && Handle(s.Handle) && secretShape.MatchString(s.Token)

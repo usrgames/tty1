@@ -31,7 +31,7 @@ var longest = map[string]string{
 	// games, and what is said of them
 	"name": strings.Repeat("g", 16), "called": strings.Repeat("g", 16), "cmd": strings.Repeat("g", 16),
 	"how":  "run " + strings.Repeat("g", 16),
-	"game": strings.Repeat("g", 16), "p.Game": strings.Repeat("g", 16),
+	"game": strings.Repeat("g", 16), "p.Game": strings.Repeat("g", 16), "program": strings.Repeat("g", 16),
 	"b.Game": strings.Repeat("g", 16), "b.Stamp": "played",
 	// versions: a release's, and tty1's own as go install stamps it
 	"newest": "v10.10.10-rc.10", "floor": "v10.10.10-rc.10", "have": "v10.10.10-rc.10",
@@ -44,6 +44,8 @@ var longest = map[string]string{
 	"file": "/home/someone/.config/fish/config.fish", "thing": "/home/someone/.local/share/tty1/games/gggggggggggggggg", "err.Error()": "read-only file system",
 	"stays":   "tty1 itself, at /home/someone/.local/bin/tty1, was not installed from a release,\nso it stays. Remove it the way you got it.",
 	"s.Relay": "https://relay.usr.games", "a.Relay": "https://relay.usr.games",
+	// what is left to delete on Windows
+	"remains": "folder", "at": `C:\Users\someone\AppData\Local\Programs\tty1\tty1.exe`,
 	// what went wrong, as another package or the arcade says it
 	"err":       "relay.usr.games could not be reached: dial tcp: lookup relay.usr.games: no such host",
 	"unlisted":  "usr.games could not be reached: dial tcp: lookup usr.games: no such host",

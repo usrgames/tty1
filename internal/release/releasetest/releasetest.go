@@ -22,6 +22,7 @@ const who = "release@usr.games"
 // Studio is a root, and a release key with the root's certificate.
 type Studio struct {
 	Signers release.Signers // the list that trusts this studio's root
+	List    []byte          // that list as the studio would publish it
 
 	key  ed25519.PrivateKey
 	cert []byte
@@ -47,8 +48,8 @@ func New(t testing.TB) *Studio {
 	if err != nil {
 		t.Fatal(err)
 	}
-	list := who + ` cert-authority,namespaces="` + who + `" ssh-ed25519 ` + base64.StdEncoding.EncodeToString(wire(rootPub)) + "\n"
-	signers, err := release.ParseSigners([]byte(list))
+	list := []byte(who + ` cert-authority,namespaces="` + who + `" ssh-ed25519 ` + base64.StdEncoding.EncodeToString(wire(rootPub)) + "\n")
+	signers, err := release.ParseSigners(list)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +68,7 @@ func New(t testing.TB) *Studio {
 	c = field(c, nil)                                                           // reserved
 	c = field(c, wire(rootPub))
 	c = field(c, field(field(nil, []byte("ssh-ed25519")), ed25519.Sign(root, c)))
-	return &Studio{Signers: signers, key: key, cert: c}
+	return &Studio{Signers: signers, List: list, key: key, cert: c}
 }
 
 // Sign returns the studio's signature of message, as `ssh-keygen -Y sign` writes one.

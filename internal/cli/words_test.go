@@ -171,7 +171,11 @@ func TestAFolderOnTheShelfThatIsNoGameIsLeftOut(t *testing.T) {
 	if status, _, errs := w.run("install", "rustwake"); status != 0 {
 		t.Fatal(errs)
 	}
-	for _, name := range []string{"\x1b[2Jx", "Loud", "two words"} {
+	names := []string{"Loud", "two words"}
+	if posix { // no file on Windows has a control character in its name
+		names = append(names, "\x1b[2Jx")
+	}
+	for _, name := range names {
 		dir := filepath.Join(w.app.Shelf.Dir(), "games", name)
 		if err := os.MkdirAll(dir, 0o755); err != nil {
 			t.Fatal(err)
@@ -200,7 +204,7 @@ func TestAFolderOnTheShelfThatIsNoGameIsLeftOut(t *testing.T) {
 		asked := slices.Clone(paths)
 		mu.Unlock()
 		if found := acted(out + errs); len(found) != 0 || strings.Contains(out+errs, "Loud") || strings.Contains(out+errs, "two words") {
-			t.Errorf("%s: wanted the three folders left out, got %v in: %q %q", command, found, out, errs)
+			t.Errorf("%s: wanted the folders left out, got %v in: %q %q", command, found, out, errs)
 		}
 		for _, p := range asked {
 			if !strings.HasPrefix(p, "/rustwake.6/") && !strings.HasPrefix(p, "/breakshot.6/") && !strings.HasPrefix(p, "/tty1/") {
@@ -235,8 +239,8 @@ func TestTty1ReplacesItselfThroughNothingThatLiesBesideIt(t *testing.T) {
 			t.Fatal(err)
 		}
 		leave(t, w.app.Self, victim)
-		const program = "#!/bin/sh\necho tty1 v1.1.0\n" // runs, as a new tty1 must before it is moved in
-		w.publish("tty1", "v1.1.0", rel{archive: pack(t, entry{name: "./tty1", body: program})})
+		const script = "#!/bin/sh\necho tty1 v1.1.0\n" // runs, as a new tty1 must before it is moved in
+		w.publish("tty1", "v1.1.0", rel{archive: pack(t, entry{name: "./tty1", body: script})})
 		if status, _, errs := w.run("update"); status != 0 {
 			t.Fatalf("%s: wanted the update done, got %d: %s", what, status, errs)
 		}
@@ -244,12 +248,13 @@ func TestTty1ReplacesItselfThroughNothingThatLiesBesideIt(t *testing.T) {
 			t.Errorf("%s: wanted the file beside tty1's folder left alone, got %q", what, got)
 		}
 		info, err := os.Lstat(w.app.Self)
-		if err != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0o755 {
+		if err != nil || !info.Mode().IsRegular() || posix && info.Mode().Perm() != 0o755 {
 			t.Errorf("%s: wanted tty1 a plain program of mode 755, got %v, %v", what, info, err)
 		}
-		if got, _ := os.ReadFile(w.app.Self); string(got) != program {
+		if got, _ := os.ReadFile(w.app.Self); string(got) != program(t, script) {
 			t.Errorf("%s: wanted the new tty1 in place, got %q", what, got)
 		}
+		w.app.ClearOld() // as the next start does: on Windows the old one is still there
 		left, _ := os.ReadDir(filepath.Dir(w.app.Self))
 		if len(left) != 2 { // tty1, and what was left beside it, untouched
 			t.Errorf("%s: wanted tty1 and what lay beside it and nothing more, got %d entries", what, len(left))

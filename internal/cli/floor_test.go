@@ -28,6 +28,7 @@ import (
 
 	"usr.games/tty1/internal/arcade"
 	"usr.games/tty1/internal/floor"
+	"usr.games/tty1/internal/shelf"
 	"usr.games/tty1/internal/words"
 )
 
@@ -227,7 +228,7 @@ func TestAGameIsPlayedFromTheFloorAndTheFloorComesBack(t *testing.T) {
 
 	keys.WriteString("\r")
 	run := <-started
-	if run[0] != filepath.Join(w.app.Shelf.Dir(), "games", "rustwake", "rustwake") || run[1] != "rustwake" {
+	if run[0] != filepath.Join(w.app.Shelf.Dir(), "games", "rustwake", shelf.File("rustwake")) || run[1] != "rustwake" {
 		t.Errorf("wanted rustwake's program started, got %q", run[:2])
 	}
 	if env := run[2:]; !slices.Equal(env, []string{"HOME=/home/player", "TTY1_FLOOR=1"}) {
@@ -274,6 +275,9 @@ func TestAGameIsPlayedFromTheFloorAndTheFloorComesBack(t *testing.T) {
 // game has ended tty1 ends as that signal would have ended it, with the floor not opened again.
 // Ctrl-C reaches the game from the terminal, and tty1 lets it be.
 func TestASignalToTty1IsPassedToTheGame(t *testing.T) {
+	if !posix {
+		t.Skip("Windows has no signals to send")
+	}
 	for _, sent := range []syscall.Signal{syscall.SIGTERM, syscall.SIGHUP} {
 		w := newWorld(t)
 		onTheFloor(t, w)
@@ -298,9 +302,9 @@ func TestASignalToTty1IsPassedToTheGame(t *testing.T) {
 		// Caught here too, so that it is known to have come, and never ends the test.
 		interrupted := make(chan os.Signal, 1)
 		signal.Notify(interrupted, os.Interrupt)
-		syscall.Kill(os.Getpid(), syscall.SIGINT)
+		raise(syscall.SIGINT)
 		<-interrupted
-		syscall.Kill(os.Getpid(), sent)
+		raise(sent)
 		select {
 		case s := <-status:
 			if s != 128+int(sent) || <-got != sent {
@@ -638,8 +642,8 @@ func TestTheFloorSignsInAsLoginDoes(t *testing.T) {
 	if strings.Contains(string(data), "example.com") {
 		t.Errorf("the session file holds the email: %s", data)
 	}
-	if info, _ := os.Stat(w.app.Shelf.Session()); info.Mode().Perm() != 0o600 {
-		t.Errorf("the session file's mode = %v, want 0600", info.Mode().Perm())
+	if !ownersAlone(t, w.app.Shelf.Session()) {
+		t.Error("the session file's mode is not 0600")
 	}
 	if status, out, _ := w.run("whoami"); status != 0 || out != "ada\n" {
 		t.Errorf("whoami = %d %q, want ada", status, out)
@@ -773,6 +777,9 @@ func TestAYesWaitingGoesOnlyUnderItsOwnSession(t *testing.T) {
 // is on its way.
 func TestTheFloorNeverSignsInOverASessionKept(t *testing.T) {
 	for c, part := range map[string]string{"another relay": "A session is used only where it was made", "others can read it": "can be read by others on this machine"} {
+		if c == "others can read it" && !posix {
+			continue // Windows has no such mode
+		}
 		w, f := signedInAs(t, "ada")
 		onTheFloor(t, w)
 		path := w.app.Shelf.Session()
@@ -1299,6 +1306,9 @@ func TestAGameByNameEndsAsItsGameDoes(t *testing.T) {
 		{"not started", 0, errors.New("exec format error"), false, 1, letGo},
 		{"a SIGTERM passed on", 7, nil, true, 7, "\x1b[?2026h\x1b[?1049h" + leave + "\x1b[?2026l"},
 	} {
+		if c.passed && !posix {
+			continue // there is no SIGTERM to send
+		}
 		playing := make(chan struct{})
 		w, term, _ := byName(t, func(_ string, _, _ []string, signals <-chan os.Signal) (int, error) {
 			close(playing)
@@ -1311,7 +1321,7 @@ func TestAGameByNameEndsAsItsGameDoes(t *testing.T) {
 		go func() { status <- w.app.Run(context.Background(), []string{"rustwake"}) }()
 		<-playing
 		if c.passed {
-			syscall.Kill(os.Getpid(), syscall.SIGTERM) // caught while the game runs, and passed on
+			raise(syscall.SIGTERM) // caught while the game runs, and passed on
 		}
 		if s := <-status; s != c.want {
 			t.Errorf("a game that ended %s: wanted status %d, got %d: %s", c.what, c.want, s, w.err.String())

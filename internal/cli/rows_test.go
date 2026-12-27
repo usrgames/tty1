@@ -279,7 +279,12 @@ func TestAGameOfAProgramStartsItWithNoNetwork(t *testing.T) {
 	dead := httptest.NewServer(http.NotFoundHandler())
 	w.app.Net.Site, w.app.Net.Releases = dead.URL, dead.URL
 	dead.Close()
-	standInMan(t)
+	manual, man := "The manual for ringroll is at https://usr.games/man/merryround\n", []string(nil)
+	if posix {
+		standInMan(t)
+		manual = "man was handed " + filepath.Join(w.app.Shelf.Dir(), "games", "merryround", "merryround.6") + "\nit begins: .TH MERRYROUND 6\n"
+		man = []string{"man"}
+	}
 	// What each program is told its own name is, which the world's Exec does not hand on.
 	var named []string
 	started := w.app.Exec
@@ -297,13 +302,13 @@ func TestAGameOfAProgramStartsItWithNoNetwork(t *testing.T) {
 		{[]string{"run", "merryround"}, "merryround v0.1.0 \n"},
 		// A program reads its flags before the game's name.
 		{[]string{"run", "ringroll", "-mute"}, "merryround v0.1.0 -mute ringroll\n"},
-		{[]string{"man", "ringroll"}, "man was handed " + filepath.Join(w.app.Shelf.Dir(), "games", "merryround", "merryround.6") + "\nit begins: .TH MERRYROUND 6\n"},
+		{[]string{"man", "ringroll"}, manual},
 	} {
 		if status, out, errs := w.run(tt.args...); status != 0 || out != tt.want || errs != "" {
 			t.Errorf("%v = %d %q %q, want %q", tt.args, status, out, errs, tt.want)
 		}
 	}
-	if want := []string{"merryround", "merryround", "merryround", "merryround", "man"}; !slices.Equal(named, want) {
+	if want := append([]string{"merryround", "merryround", "merryround", "merryround"}, man...); !slices.Equal(named, want) {
 		t.Errorf("the programs were named %q, want %q", named, want)
 	}
 	if status, _, errs := w.run("man", "breakshot"); status != 1 || !strings.Contains(errs, "breakshot is not installed") {

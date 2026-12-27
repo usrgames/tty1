@@ -28,6 +28,10 @@ var installerLines = []string{
 // passes over what is gone, can finish.
 func (a *App) uninstall(ctx context.Context) int {
 	dir, holds, lined := a.Shelf.Dir(), a.Shelf.Holds(), a.lined()
+	// Windows keeps the file of a running program, so there tty1 removes the rest and says what is
+	// left to delete.
+	windows, bin := a.OS == "windows", filepath.Dir(a.Self)
+	pathed := windows && a.Released && onPath(a.PathKey, bin)
 	s, signedIn, unusable := a.toEnd()
 	stays := fmt.Sprintf("tty1 itself, at %s, was not installed from a release,\nso it stays. Remove it the way you got it.", Clean(a.Self))
 	if !a.Released && !holds && len(lined) == 0 {
@@ -41,8 +45,14 @@ func (a *App) uninstall(ctx context.Context) int {
 	if holds {
 		fmt.Fprintln(a.Out, fit("  the games, pictures and settings in "+Clean(dir)))
 	}
-	if a.Released {
+	switch {
+	case a.Released && windows:
+		fmt.Fprintln(a.Out, fit("  tty1 itself, at "+Clean(a.Self)+", which you delete at the end"))
+	case a.Released:
 		fmt.Fprintln(a.Out, fit("  tty1 itself, at "+Clean(a.Self)))
+	}
+	if pathed {
+		fmt.Fprintln(a.Out, "  tty1's folder from your PATH")
 	}
 	for _, file := range lined {
 		fmt.Fprintln(a.Out, fit("  the line the installer added to "+Clean(file)))
@@ -100,14 +110,17 @@ func (a *App) uninstall(ctx context.Context) int {
 		}
 	}
 	if a.Released {
-		beside, _ := os.ReadDir(filepath.Dir(a.Self))
+		beside, _ := os.ReadDir(bin)
 		for _, e := range beside {
-			if leftover(e.Name()) && !e.IsDir() {
-				path := filepath.Join(filepath.Dir(a.Self), e.Name())
+			if leftover(a.OS, e.Name()) && !e.IsDir() {
+				path := filepath.Join(bin, e.Name())
 				try(path, os.Remove(path))
 			}
 		}
-		if !failed {
+		if !failed && pathed {
+			try("tty1's folder from your PATH", offPath(a.PathKey, bin))
+		}
+		if !failed && !windows {
 			try(a.Self, os.Remove(a.Self))
 		}
 	}
@@ -115,6 +128,14 @@ func (a *App) uninstall(ctx context.Context) int {
 	case failed:
 		fmt.Fprintln(a.Err, "Run tty1 uninstall again to finish.")
 		return 1
+	case a.Released && windows:
+		remains, at := "folder", bin
+		if !a.alone(bin) { // the folder holds something of the player's
+			remains, at = "file", a.Self
+		}
+		fmt.Fprintf(a.Out, "The games and what tty1 kept are removed, and its folder is off your PATH.\nWindows keeps tty1's own file while it runs. To finish, delete this %s:\n", remains)
+		fmt.Fprintln(a.Out, Clean(at))
+		fmt.Fprintln(a.Out, "To come back:\nirm https://usr.games/install.ps1 | iex")
 	case a.Released:
 		fmt.Fprintln(a.Out, "tty1 is removed. To come back:\ncurl -fsSL https://usr.games/install.sh | sh")
 	default:
@@ -124,15 +145,36 @@ func (a *App) uninstall(ctx context.Context) int {
 }
 
 // leftover reports whether a file beside tty1 is a new tty1 that an update, or the installer, was
-// stopped before moving in.
-func leftover(name string) bool {
-	return strings.HasPrefix(name, ".tty1-new-") || strings.HasPrefix(name, ".tty1-new.")
+// stopped before moving in, or on Windows an old one either moved aside while it ran.
+func leftover(goos, name string) bool {
+	return strings.HasPrefix(name, ".tty1-new-") || strings.HasPrefix(name, ".tty1-new.") ||
+		goos == "windows" && (strings.HasPrefix(name, ".tty1-old-") || strings.HasPrefix(name, ".tty1-old."))
+}
+
+// alone reports whether a folder holds tty1, what its updates left, and nothing else.
+func (a *App) alone(bin string) bool {
+	entries, err := os.ReadDir(bin)
+	return err == nil && !slices.ContainsFunc(entries, func(e fs.DirEntry) bool {
+		return !leftover(a.OS, e.Name()) && !strings.EqualFold(e.Name(), filepath.Base(a.Self))
+	})
+}
+
+// ClearOld removes, on Windows, what an update that has ended left beside tty1. It is for the start
+// of a tty1 from a release, whose folder is its own.
+func (a *App) ClearOld() {
+	if a.Released {
+		clearOld(filepath.Dir(a.Self), a.Now())
+	}
 }
 
 // lined returns the startup files that hold the installer's line, each once however many names
 // lead to it, or none while other programs are in ~/.local/bin, which would be lost without it.
-// Where they are is read from the environment tty1 was handed, never from the process's own.
+// Where they are is read from the environment tty1 was handed, never from the process's own. On
+// Windows no file holds it: the PATH is in the registry.
 func (a *App) lined() []string {
+	if a.OS == "windows" {
+		return nil
+	}
 	home := a.env("HOME")
 	if !filepath.IsAbs(home) || a.shared(filepath.Join(home, ".local", "bin")) {
 		return nil
@@ -171,7 +213,7 @@ func (a *App) shared(bin string) bool {
 		self, _ = os.Stat(a.Self)
 	}
 	return slices.ContainsFunc(entries, func(e fs.DirEntry) bool {
-		if leftover(e.Name()) {
+		if leftover(a.OS, e.Name()) {
 			return false
 		}
 		info, err := os.Stat(filepath.Join(bin, e.Name()))
@@ -231,8 +273,8 @@ func unline(name string) error {
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.Write(rest)
-	if owner, ok := info.Sys().(*syscall.Stat_t); ok && err == nil {
-		err = tmp.Chown(int(owner.Uid), int(owner.Gid))
+	if err == nil {
+		err = keepOwner(tmp, info)
 	}
 	if err == nil {
 		err = tmp.Chmod(info.Mode())

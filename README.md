@@ -111,6 +111,8 @@ It says what the page `/terminals` of usr.games says, in the page's words. A tes
 | Your session, if you are signed in | `~/.local/share/tty1/session.json`: the relay, your handle, and the token that stands for you there, mode `0600` |
 | Where you sign in | `https://relay.usr.games` |
 
+On Windows, tty1 is at `%LOCALAPPDATA%\Programs\tty1\tty1.exe`, and what it keeps is under `%LOCALAPPDATA%\tty1`.
+
 Four variables point it elsewhere, for trying it out: `TTY1_HOME` for the folder, `TTY1_SITE` for the site, `TTY1_RELEASES` for where the release repositories are, and `TTY1_RELAY` for where to sign in, https or http to this machine. None of them changes whose signature it accepts, and a session is used only at the relay it was made at.
 
 ## What is here
@@ -167,7 +169,7 @@ That is a choice. No library outside this repository can change what `tty1` trus
 make check
 ```
 
-formats, tests and vets, for 64-bit and for 32-bit, since this code is all lengths and offsets. Where the machine has `mandoc`, it also holds the manual page to formatting without a warning.
+formats, tests and vets, for 64-bit and for 32-bit, since this code is all lengths and offsets, and vets for Windows. Where the machine has `mandoc`, it also holds the manual page to formatting without a warning.
 
 ```sh
 make lint

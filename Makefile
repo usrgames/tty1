@@ -17,11 +17,12 @@ test:
 	go test $(RACE) $(TESTFLAGS) ./...
 
 # The 32-bit build is vetted too: the reading of signatures is all lengths and offsets, and a
-# sum that fits in 64 bits can wrap in 32.
+# sum that fits in 64 bits can wrap in 32. So is the one for Windows, which has files of its own.
 vet:
 	@echo "Vetting..."
 	go vet ./...
 	GOOS=linux GOARCH=386 go vet ./...
+	GOOS=windows GOARCH=amd64 go vet ./...
 
 # Pinned, so that a new release cannot turn CI red by itself. It is not part of check because it
 # needs the network the first time.

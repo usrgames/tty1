@@ -18,9 +18,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// Nothing answers at this address: no test reaches the studio's site, releases or arcade.
-var nowhere = []string{"TTY1_SITE=http://127.0.0.1:9", "TTY1_RELEASES=http://127.0.0.1:9", "TTY1_RELAY=http://127.0.0.1:9"}
-
 // playing is tty1 alone on a terminal, on its floor, with putt home and started from it.
 type playing struct {
 	master *os.File

@@ -123,7 +123,8 @@ func into(dir string, r io.Reader, maxFiles int, maxBytes int64) ([]string, erro
 }
 
 // plain reports whether a name is a file's name and nothing more: no folder, no way up, nothing
-// hidden, nothing a terminal would choke on.
+// hidden, nothing a terminal would choke on, and nothing the system takes for more than a file: on
+// Windows a drive, a file's second stream or a device, such as NUL.
 func plain(name string) bool {
 	if name == "" || name[0] == '.' || len(name) > 200 {
 		return false
@@ -133,5 +134,5 @@ func plain(name string) bool {
 			return false
 		}
 	}
-	return true
+	return filepath.IsLocal(name)
 }

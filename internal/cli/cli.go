@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,14 +43,18 @@ type App struct {
 	Net      fetch.Client
 	Signers  release.Signers
 	Now      func() time.Time
-	OS, Arch string // what this machine is, as a release names it: darwin or linux, arm64 or amd64
+	OS, Arch string // what this machine is, as a release names it: darwin, linux or windows, arm64 or amd64
 
 	Version  string // this tty1's own version
 	Released bool   // whether it was built by a release, and not by `go install` or by hand
 	Self     string // the file of the running program, which an update replaces
 
+	// PathKey is where Windows keeps this user's PATH, under their own key of the registry, for
+	// uninstall to take tty1's folder out of. Empty, uninstall leaves PATH alone.
+	PathKey string
+
 	// Exec starts a game in this process's place, with env as its environment, so that the game
-	// has the terminal to itself.
+	// has the terminal to itself. It returns only if the game could not start.
 	Exec func(program string, args, env []string) error
 	// Child starts a game as Exec does but as a child of tty1's, for the floor, passes it each
 	// signal sent on signals, and waits for it to end. It returns the game's exit status, or minus
@@ -759,7 +764,7 @@ func (a *App) update(ctx context.Context, rest []string) int {
 
 // updateSelf replaces the running tty1 with its newest release. The new program is checked and
 // unpacked like a game, written out beside the old one, run once to see that it starts, and moved
-// over it in one step: at no moment is there half a tty1.
+// into its place, in one step but on Windows (replace): at no moment is there half a tty1.
 func (a *App) updateSelf(ctx context.Context) error {
 	if !a.Released {
 		// The command on a line of its own, whole, so that it can be copied as it is.
@@ -791,13 +796,13 @@ func (a *App) updateSelf(ctx context.Context) error {
 		return err
 	}
 	defer os.RemoveAll(stage)
-	program, err := os.ReadFile(filepath.Join(stage, "tty1"))
+	program, err := os.ReadFile(filepath.Join(stage, shelf.File("tty1")))
 	if err != nil {
 		return fmt.Errorf("tty1 %s was not installed: its archive holds no tty1.", newest)
 	}
 	// A new file of a name nobody could have guessed, never one that may already be there: a
 	// link left beside tty1 would otherwise be written through, and tty1 would become that link.
-	beside, err := os.CreateTemp(filepath.Dir(a.Self), ".tty1-new-")
+	beside, err := os.CreateTemp(filepath.Dir(a.Self), shelf.File(".tty1-new-*"))
 	if err != nil {
 		return fmt.Errorf("tty1 could not write beside itself, at %s, so it left itself as it is: %w.", a.Self, err)
 	}
@@ -816,7 +821,11 @@ func (a *App) updateSelf(ctx context.Context) error {
 		}
 	}
 	if err == nil {
-		err = os.Rename(beside.Name(), a.Self)
+		err = replace(beside.Name(), a.Self)
+	}
+	// On Windows, neither the new one nor the old could be moved in.
+	if _, gone := os.Lstat(a.Self); a.OS == "windows" && err != nil && errors.Is(gone, fs.ErrNotExist) {
+		return fmt.Errorf("tty1 could not replace itself, and is gone from %s: %w. Install it again.", a.Self, err)
 	}
 	if err != nil {
 		return fmt.Errorf("tty1 could not replace itself at %s, so it left itself as it is: %w.", a.Self, err)

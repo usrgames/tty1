@@ -66,14 +66,14 @@ func (s *speaker) Open() {
 }
 
 // audible says whether a sound played on goos reaches the player. Over SSH it would play on the far
-// machine. Off macOS, oto plays through a PulseAudio server, and with none goes on to libasound,
-// which writes its errors onto the floor's terminal and can hold a device a game then cannot open:
-// there a sound is heard only with a server to answer.
+// machine. Off macOS and Windows, oto plays through a PulseAudio server, and with none goes on to
+// libasound, which writes its errors onto the floor's terminal and can hold a device a game then
+// cannot open: there a sound is heard only with a server to answer.
 func audible(goos string, getenv func(string) string) bool {
 	if getenv("SSH_CONNECTION") != "" || getenv("SSH_TTY") != "" {
 		return false
 	}
-	return goos == "darwin" || pulseServer(getenv)
+	return goos == "darwin" || goos == "windows" || pulseServer(getenv)
 }
 
 // pulseServer says whether a PulseAudio server is there to answer, looked for where
