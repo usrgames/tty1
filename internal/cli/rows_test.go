@@ -46,11 +46,11 @@ func merryround(t *testing.T, w *world, version string) {
 	w.publish("merryround", version, rel{archive: pack(t, entry{name: "./merryround", body: program}, entry{name: "./merryround.6", body: ".TH MERRYROUND 6\n"})})
 }
 
-// rowsWorld is a world signed in as kyro whose site lists withRows, with rustwake released and
+// rowsWorld is a world signed in as mira whose site lists withRows, with rustwake released and
 // merryround installed.
 func rowsWorld(t *testing.T) (*world, *fakeArcade) {
 	t.Helper()
-	w, f := signedInAs(t, "kyro")
+	w, f := signedInAs(t, "mira")
 	w.files["/etc/games.json"] = []byte(withRows)
 	w.publish("rustwake", "v0.3.1", rel{})
 	merryround(t, w, "v0.1.0")
@@ -76,7 +76,7 @@ func (f *fakeArcade) asked(prefix string) []string {
 // A list without rows is every list a site gave before them: ls prints a line for each program,
 // and signed in it asks the arcade nothing.
 func TestAListWithoutRowsPrintsALineEachProgram(t *testing.T) {
-	w, f := signedInAs(t, "kyro")
+	w, f := signedInAs(t, "mira")
 	w.publish("rustwake", "v0.1.0", rel{})
 	if status, _, errs := w.run("install", "rustwake"); status != 0 {
 		t.Fatal(errs)
@@ -137,9 +137,9 @@ func TestSignedInEachRowSaysHowTodayGoes(t *testing.T) {
 		return map[string]string{"game": game, "stamp": stamp, "day": "2026-12-09"}
 	}
 	f.mu.Lock()
-	f.board = map[string]any{"day": "2026-12-09", "board": []any{place(1, "ana", 12)}, "you": place(3, "kyro", 30)}
-	f.boards["round"] = map[string]any{"day": "2026-12-09", "board": []any{place(1, "ana", 95), place(2, "kyro", 70)}, "you": place(2, "kyro", 70)}
-	f.boards["ringroll"] = map[string]any{"day": "2026-12-09", "board": []any{place(1, "ana", 310)}, "you": place(2, "kyro", 240)}
+	f.board = map[string]any{"day": "2026-12-09", "board": []any{place(1, "ana", 12)}, "you": place(3, "mira", 30)}
+	f.boards["round"] = map[string]any{"day": "2026-12-09", "board": []any{place(1, "ana", 95), place(2, "mira", 70)}, "you": place(2, "mira", 70)}
+	f.boards["ringroll"] = map[string]any{"day": "2026-12-09", "board": []any{place(1, "ana", 310)}, "you": place(2, "mira", 240)}
 	// Out of order, with a stamp tty1 does not know and one the game does not have: the marks
 	// are played, par and ace, of those the game has.
 	f.stamps = map[string]any{

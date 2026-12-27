@@ -422,18 +422,18 @@ func (w *world) session() (arcade.Session, bool) {
 
 func TestANewPlayerSignsUpAndStaysSignedIn(t *testing.T) {
 	w, f := signingIn(t)
-	w.answers("player@example.com", "123456", "kyro")
+	w.answers("player@example.com", "123456", "mira")
 	status, out, errs := w.run("login")
 	want := "Signing in at " + f.srv.URL + ", which TTY1_RELAY names.\n" +
 		"Email: A code is on its way to you. It is good for 10 minutes.\n" +
 		"Code: Pick a handle, the name other players see.\n" +
 		"3 to 16 lowercase letters and digits.\n" +
-		"Handle: Signed in as kyro.\n"
+		"Handle: Signed in as mira.\n"
 	if status != 0 || out != want {
 		t.Fatalf("login = %d\n%q\nwant\n%q\n%s", status, out, want, errs)
 	}
 	s, ok := w.session()
-	if !ok || s.Handle != "kyro" || s.Relay != f.srv.URL {
+	if !ok || s.Handle != "mira" || s.Relay != f.srv.URL {
 		t.Fatalf("the session kept = %+v %v", s, ok)
 	}
 	data, _ := os.ReadFile(w.app.Shelf.Session())
@@ -443,8 +443,8 @@ func TestANewPlayerSignsUpAndStaysSignedIn(t *testing.T) {
 	if !ownersAlone(t, w.app.Shelf.Session()) {
 		t.Error("the session file's mode is not 0600")
 	}
-	if status, out, _ := w.run("whoami"); status != 0 || out != "kyro\n" {
-		t.Errorf("whoami = %d %q, want kyro", status, out)
+	if status, out, _ := w.run("whoami"); status != 0 || out != "mira\n" {
+		t.Errorf("whoami = %d %q, want mira", status, out)
 	}
 	if f.origin {
 		t.Error("a call named a web page in Origin, which the arcade refuses")
@@ -453,16 +453,16 @@ func TestANewPlayerSignsUpAndStaysSignedIn(t *testing.T) {
 
 func TestAPlayerWithAnAccountIsNotAskedForAHandle(t *testing.T) {
 	w, f := signingIn(t)
-	f.accounts["player@example.com"] = "kyro"
+	f.accounts["player@example.com"] = "mira"
 	w.answers("player@example.com", "123456")
-	if status, out, errs := w.run("login"); status != 0 || strings.Contains(out, "Handle:") || !strings.HasSuffix(out, "Signed in as kyro.\n") {
+	if status, out, errs := w.run("login"); status != 0 || strings.Contains(out, "Handle:") || !strings.HasSuffix(out, "Signed in as mira.\n") {
 		t.Errorf("login = %d %q %s, want signed in with no handle asked for", status, out, errs)
 	}
 }
 
 func TestAWrongCodeIsAskedForAgainUntilTheArcadeEndsIt(t *testing.T) {
 	w, _ := signingIn(t)
-	w.answers("player@example.com", "000000", "12345", "123456", "kyro")
+	w.answers("player@example.com", "000000", "12345", "123456", "mira")
 	if status, _, errs := w.run("login"); status != 0 || errs != "That is not the code.\nThat is not the code.\n" {
 		t.Errorf("login with two wrong codes, then the right one = %d %q", status, errs)
 	}
@@ -480,17 +480,17 @@ func TestAWrongCodeIsAskedForAgainUntilTheArcadeEndsIt(t *testing.T) {
 
 func TestAHandleTakenOrMisshapenIsAskedForAgain(t *testing.T) {
 	w, f := signingIn(t)
-	f.accounts["other@example.com"] = "kyro"
-	w.answers("player@example.com", "123456", "Kyro!", "root", "kyro", "kyro2")
+	f.accounts["other@example.com"] = "mira"
+	w.answers("player@example.com", "123456", "Mira!", "root", "mira", "mira2")
 	calls := len(f.calls)
 	status, out, errs := w.run("login")
 	want := "A handle is 3 to 16 lowercase letters and digits.\n" +
 		"A handle is 3 to 16 lowercase letters and digits, and not one the arcade keeps for itself.\n" +
 		"That handle is taken.\n"
-	if status != 0 || unfit(errs) != unfit(want) || !strings.HasSuffix(out, "Signed in as kyro2.\n") {
+	if status != 0 || unfit(errs) != unfit(want) || !strings.HasSuffix(out, "Signed in as mira2.\n") {
 		t.Errorf("login = %d %q\nerrors %q\nwant %q", status, out, errs, want)
 	}
-	// Kyro! was turned away here, before the arcade was asked.
+	// Mira! was turned away here, before the arcade was asked.
 	if n := len(f.calls) - calls; n != 5 {
 		t.Errorf("%d calls to the arcade, want 5: login, code, and three handles", n)
 	}
@@ -498,11 +498,11 @@ func TestAHandleTakenOrMisshapenIsAskedForAgain(t *testing.T) {
 
 func TestLoginWhenSignedInSaysSo(t *testing.T) {
 	w, f := signingIn(t)
-	w.answers("player@example.com", "123456", "kyro")
+	w.answers("player@example.com", "123456", "mira")
 	w.run("login")
 	calls := len(f.calls)
 	w.answers("other@example.com")
-	if status, _, errs := w.run("login"); status != 1 || errs != "Signed in as kyro already. tty1 logout first to sign in as someone else.\n" {
+	if status, _, errs := w.run("login"); status != 1 || errs != "Signed in as mira already. tty1 logout first to sign in as someone else.\n" {
 		t.Errorf("login again = %d %q", status, errs)
 	}
 	if len(f.calls) != calls {
@@ -512,7 +512,7 @@ func TestLoginWhenSignedInSaysSo(t *testing.T) {
 
 func TestLogoutEndsTheSessionHereAndThere(t *testing.T) {
 	w, f := signingIn(t)
-	w.answers("player@example.com", "123456", "kyro")
+	w.answers("player@example.com", "123456", "mira")
 	w.run("login")
 	if status, out, _ := w.run("logout"); status != 0 || out != "Signed out.\n" {
 		t.Errorf("logout = %d %q", status, out)
@@ -530,7 +530,7 @@ func TestLogoutEndsTheSessionHereAndThere(t *testing.T) {
 
 func TestLogoutWithTheArcadeGoneForgetsTheSessionAllTheSame(t *testing.T) {
 	w, f := signingIn(t)
-	w.answers("player@example.com", "123456", "kyro")
+	w.answers("player@example.com", "123456", "mira")
 	w.run("login")
 	f.srv.Close()
 	if status, out, _ := w.run("logout"); status != 0 || unfit(out) != "Signed out here. The arcade could not be reached, so tty1 cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused. " {
@@ -543,7 +543,7 @@ func TestLogoutWithTheArcadeGoneForgetsTheSessionAllTheSame(t *testing.T) {
 
 // A refusal of the arcade's own says the session was not ended there.
 func TestLogoutTheArcadeRefusedSaysItCouldNotBeTold(t *testing.T) {
-	w, f := signedInAs(t, "kyro")
+	w, f := signedInAs(t, "mira")
 	f.set(func() {
 		f.around = func(rw http.ResponseWriter, r *http.Request, arcade http.HandlerFunc) {
 			refuse(rw, http.StatusTooManyRequests, "busy", "sign-in is busy; try again in a minute")
@@ -560,13 +560,13 @@ func TestLogoutTheArcadeRefusedSaysItCouldNotBeTold(t *testing.T) {
 // A session file others can read is used by no command but logout, which ends it at the arcade
 // too and removes it.
 func TestOnlyLogoutUsesASessionOthersCanRead(t *testing.T) {
-	w, f := signedInAs(t, "kyro")
+	w, f := signedInAs(t, "mira")
 	path := w.app.Shelf.Session()
 	othersCanRead(t, path)
 	calls := len(f.calls)
 	refused := path + " can be read by others on this machine, so tty1 will not use it; tty1 logout ends the session it holds and removes it. "
 	for _, command := range [][]string{{"whoami"}, {"who"}, {"profile"}, {"plan"}, {"scores", "breakshot"}, {"prizes"}, {"redeem", "mark", "dot"}, {"use", "mark", "dot"}, {"account", "delete"}, {"login"}} {
-		w.answers("kyro")
+		w.answers("mira")
 		if status, _, errs := w.run(command...); status != 1 || unfit(errs) != refused {
 			t.Errorf("%v = %d %q, want %q", command, status, errs, refused)
 		}
@@ -588,7 +588,7 @@ func TestOnlyLogoutUsesASessionOthersCanRead(t *testing.T) {
 
 // With the arcade gone, a session file others can read is removed as any other is.
 func TestLogoutOfASessionOthersCanReadWithTheArcadeGone(t *testing.T) {
-	w, f := signedInAs(t, "kyro")
+	w, f := signedInAs(t, "mira")
 	othersCanRead(t, w.app.Shelf.Session())
 	f.srv.Close()
 	if status, out, _ := w.run("logout"); status != 0 || unfit(out) != "Signed out here. The arcade could not be reached, so tty1 cannot say whether the session ended at the arcade too. If not, it ends by itself after 180 days unused. " {
@@ -602,11 +602,11 @@ func TestLogoutOfASessionOthersCanReadWithTheArcadeGone(t *testing.T) {
 // Even from a session file others can read, the token goes only to the relay it came from.
 func TestLogoutSendsASessionOthersCanReadNowhereElse(t *testing.T) {
 	w, f := signingIn(t)
-	if err := arcade.Save(w.app.Shelf.Session(), arcade.Session{Relay: "https://relay.example.invalid", Handle: "kyro", Token: strings.Repeat("a", 43)}); err != nil {
+	if err := arcade.Save(w.app.Shelf.Session(), arcade.Session{Relay: "https://relay.example.invalid", Handle: "mira", Token: strings.Repeat("a", 43)}); err != nil {
 		t.Fatal(err)
 	}
 	othersCanRead(t, w.app.Shelf.Session())
-	if status, _, errs := w.run("logout"); status != 1 || !strings.Contains(unfit(errs), "Signed in as kyro at https://relay.example.invalid, not at "+f.srv.URL) {
+	if status, _, errs := w.run("logout"); status != 1 || !strings.Contains(unfit(errs), "Signed in as mira at https://relay.example.invalid, not at "+f.srv.URL) {
 		t.Errorf("logout of a session at another relay = %d %q", status, errs)
 	}
 	if len(f.calls) != 0 {
@@ -619,7 +619,7 @@ func TestLogoutSendsASessionOthersCanReadNowhereElse(t *testing.T) {
 
 func TestASessionTheArcadeEndedIsForgotten(t *testing.T) {
 	w, f := signingIn(t)
-	w.answers("player@example.com", "123456", "kyro")
+	w.answers("player@example.com", "123456", "mira")
 	w.run("login")
 	clear(f.tokens)
 	if status, _, errs := w.run("whoami"); status != 1 || errs != "The session ended, so no one is signed in now. tty1 login signs you in.\n" {
@@ -632,20 +632,20 @@ func TestASessionTheArcadeEndedIsForgotten(t *testing.T) {
 
 func TestAccountDeleteWantsTheHandleTyped(t *testing.T) {
 	w, f := signingIn(t)
-	w.answers("player@example.com", "123456", "kyro")
+	w.answers("player@example.com", "123456", "mira")
 	w.run("login")
 
 	w.answers("kyr")
 	status, out, errs := w.run("account", "delete")
-	if status != 1 || out != "This deletes the account kyro at once, with every session of it.\nType kyro to go on: " || errs != "Nothing was deleted.\n" {
+	if status != 1 || out != "This deletes the account mira at once, with every session of it.\nType mira to go on: " || errs != "Nothing was deleted.\n" {
 		t.Errorf("account delete, the handle mistyped = %d %q %q", status, out, errs)
 	}
 	if _, ok := f.accounts["player@example.com"]; !ok {
 		t.Fatal("the account was deleted with the handle mistyped")
 	}
 
-	w.answers("kyro")
-	if status, out, errs := w.run("account", "delete"); status != 0 || !strings.HasSuffix(out, "The account kyro is deleted.\n") {
+	w.answers("mira")
+	if status, out, errs := w.run("account", "delete"); status != 0 || !strings.HasSuffix(out, "The account mira is deleted.\n") {
 		t.Errorf("account delete = %d %q %s", status, out, errs)
 	}
 	if _, ok := f.accounts["player@example.com"]; ok {
@@ -661,13 +661,13 @@ func TestAccountDeleteWantsTheHandleTyped(t *testing.T) {
 
 func TestATokenGoesOnlyToTheRelayItCameFrom(t *testing.T) {
 	w, f := signingIn(t)
-	w.answers("player@example.com", "123456", "kyro")
+	w.answers("player@example.com", "123456", "mira")
 	w.run("login")
 	other := newFakeArcade(t)
 	w.app.Relay = other.srv.URL
 	for _, command := range [][]string{{"whoami"}, {"logout"}, {"account", "delete"}} {
-		w.answers("kyro")
-		if status, _, errs := w.run(command...); status != 1 || !strings.Contains(errs, "Signed in as kyro at "+f.srv.URL+", not at "+other.srv.URL) {
+		w.answers("mira")
+		if status, _, errs := w.run(command...); status != 1 || !strings.Contains(errs, "Signed in as mira at "+f.srv.URL+", not at "+other.srv.URL) {
 			t.Errorf("%v at another relay = %d %q", command, status, errs)
 		}
 	}
@@ -683,7 +683,7 @@ func TestOnlyTheWayBackToTheArcadeIsAdvised(t *testing.T) {
 	w, f := signingIn(t)
 	at := func(relay string) {
 		t.Helper()
-		if err := arcade.Save(w.app.Shelf.Session(), arcade.Session{Relay: relay, Handle: "kyro", Token: strings.Repeat("a", 43)}); err != nil {
+		if err := arcade.Save(w.app.Shelf.Session(), arcade.Session{Relay: relay, Handle: "mira", Token: strings.Repeat("a", 43)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -714,7 +714,7 @@ func TestASessionThatCannotBeKeptIsEndedAtTheArcade(t *testing.T) {
 	} else {
 		put(t, dir, "a file where the folder would be")
 	}
-	w.answers("player@example.com", "123456", "kyro")
+	w.answers("player@example.com", "123456", "mira")
 	if status, _, errs := w.run("login"); status != 1 || !strings.HasPrefix(errs, "The session could not be kept, so tty1 signed out again") {
 		t.Errorf("login with the folder unwritable = %d %q", status, errs)
 	}
@@ -755,7 +755,7 @@ func TestCtrlCOrTheEndOfTheInputAtAQuestionStops(t *testing.T) {
 
 // Stopped at its question, account delete has asked the arcade nothing, so nothing was done.
 func TestAccountDeleteStoppedAtItsQuestionDoesNothing(t *testing.T) {
-	w, f := signedInAs(t, "kyro")
+	w, f := signedInAs(t, "mira")
 	r, pw := io.Pipe()
 	t.Cleanup(func() { pw.Close() })
 	w.app.In, w.app.prompter = r, nil
@@ -770,7 +770,7 @@ func TestAccountDeleteStoppedAtItsQuestionDoesNothing(t *testing.T) {
 		t.Errorf("account delete with the input ended at its question = %d %q", status, errs)
 	}
 	f.set(func() {
-		if slices.Contains(f.calls, "DELETE /v2/account") || f.accounts[me] != "kyro" {
+		if slices.Contains(f.calls, "DELETE /v2/account") || f.accounts[me] != "mira" {
 			t.Errorf("the arcade was asked %v and holds the account: %q; want no delete asked for", f.calls, f.accounts[me])
 		}
 	})
@@ -814,9 +814,9 @@ func TestAfterTheCallNoAnswerIsNotNothingDone(t *testing.T) {
 		// shows checks that what the command pointed at says what is true, for an arcade that is up.
 		shows func(w *world, done bool) error
 	}{
-		{[]string{"account", "delete"}, nil, " cannot say whether the account kyro was deleted. tty1 whoami shows whether it is still there.\n", func(w *world, done bool) error {
+		{[]string{"account", "delete"}, nil, " cannot say whether the account mira was deleted. tty1 whoami shows whether it is still there.\n", func(w *world, done bool) error {
 			status, out, errs := w.run("whoami")
-			if done && (status != 1 || errs != "The session ended, so no one is signed in now. tty1 login signs you in.\n") || !done && (status != 0 || out != "kyro\n") {
+			if done && (status != 1 || errs != "The session ended, so no one is signed in now. tty1 login signs you in.\n") || !done && (status != 0 || out != "mira\n") {
 				return fmt.Errorf("whoami = %d %q %q", status, out, errs)
 			}
 			return nil
@@ -847,7 +847,7 @@ func TestAfterTheCallNoAnswerIsNotNothingDone(t *testing.T) {
 	for _, c := range commands {
 		for _, way := range ways {
 			name := strings.Join(c.args, " ") + ", " + way.what
-			w, f := signedInAs(t, "kyro")
+			w, f := signedInAs(t, "mira")
 			ctx, stop := context.WithCancel(context.Background())
 			f.set(func() {
 				if c.before != nil {
@@ -867,7 +867,7 @@ func TestAfterTheCallNoAnswerIsNotNothingDone(t *testing.T) {
 			if way.lost == nil {
 				f.srv.Close()
 			}
-			w.answers("kyro") // the handle, typed at account delete's question
+			w.answers("mira") // the handle, typed at account delete's question
 			w.out.Reset()
 			w.err.Reset()
 			status := w.app.Run(ctx, c.args)
@@ -1010,8 +1010,8 @@ func TestLoginAfterACallNoAnswerIsNotNothingDone(t *testing.T) {
 			func(f *fakeArcade) bool { return f.code != "" }},
 		{"POST /v2/login/code", true, " cannot say whether the code worked. tty1 login asks for a new one.\n",
 			func(f *fakeArcade) bool { return len(f.tokens) == 1 }}, // a session never kept here
-		{"POST /v2/account", false, " cannot say whether the account kyro was created. tty1 login signs you in to it if it was.\n",
-			func(f *fakeArcade) bool { return f.accounts[me] == "kyro" }},
+		{"POST /v2/account", false, " cannot say whether the account mira was created. tty1 login signs you in to it if it was.\n",
+			func(f *fakeArcade) bool { return f.accounts[me] == "mira" }},
 	}
 	for i, c := range calls {
 		for _, way := range ways {
@@ -1023,7 +1023,7 @@ func TestLoginAfterACallNoAnswerIsNotNothingDone(t *testing.T) {
 			ctx, stop := context.WithCancel(context.Background())
 			f.set(func() {
 				if c.account {
-					f.accounts[me] = "kyro"
+					f.accounts[me] = "mira"
 				}
 				f.around = func(rw http.ResponseWriter, r *http.Request, arcade http.HandlerFunc) {
 					if r.Method+" "+r.URL.Path != c.call {
@@ -1039,7 +1039,7 @@ func TestLoginAfterACallNoAnswerIsNotNothingDone(t *testing.T) {
 			if way.lost == nil {
 				f.srv.Close()
 			}
-			w.answers(me, "123456", "kyro")
+			w.answers(me, "123456", "mira")
 			w.out.Reset()
 			w.err.Reset()
 			status := w.app.Run(ctx, []string{"login"})
@@ -1060,9 +1060,9 @@ func TestLoginAfterACallNoAnswerIsNotNothingDone(t *testing.T) {
 				}
 			})
 			// tty1 login, as said, signs the player in, into the account if it was created.
-			w.answers(me, "123456", "kyro")
+			w.answers(me, "123456", "mira")
 			has := c.account || c.call == "POST /v2/account" && way.done
-			if status, out, errs := w.run("login"); status != 0 || !strings.HasSuffix(out, "Signed in as kyro.\n") || strings.Contains(out, "Handle:") == has {
+			if status, out, errs := w.run("login"); status != 0 || !strings.HasSuffix(out, "Signed in as mira.\n") || strings.Contains(out, "Handle:") == has {
 				t.Errorf("%s, then login = %d %q %q; the account was there: %v", name, status, out, errs, has)
 			}
 		}
@@ -1097,7 +1097,7 @@ func aGame(t *testing.T, w *world) {
 func TestAGameRunSignedInIsGivenATokenForPlayingAlone(t *testing.T) {
 	w, f := signingIn(t)
 	aGame(t, w)
-	w.answers("player@example.com", "123456", "kyro")
+	w.answers("player@example.com", "123456", "mira")
 	w.run("login")
 	s, _ := w.session()
 	status, out, errs := w.run("run", "rustwake")
@@ -1120,7 +1120,7 @@ func TestAGameRunSignedOutIsGivenNothingToPlayWith(t *testing.T) {
 func TestAGameRunWithNoTokenToHavePlaysAsAGuest(t *testing.T) {
 	w, f := signingIn(t)
 	aGame(t, w)
-	w.answers("player@example.com", "123456", "kyro")
+	w.answers("player@example.com", "123456", "mira")
 	w.run("login")
 	clear(f.tokens)
 	status, out, errs := w.run("run", "rustwake")
@@ -1131,7 +1131,7 @@ func TestAGameRunWithNoTokenToHavePlaysAsAGuest(t *testing.T) {
 		t.Error("the ended session was kept")
 	}
 
-	w.answers("player@example.com", "123456", "kyro")
+	w.answers("player@example.com", "123456", "mira")
 	w.run("login")
 	f.srv.Close()
 	status, out, errs = w.run("run", "rustwake")
@@ -1162,19 +1162,19 @@ func signedInAs(t *testing.T, handle string) (*world, *fakeArcade) {
 }
 
 func TestWhoListsThePlayersInAndHidesOnAsking(t *testing.T) {
-	w, f := signedInAs(t, "kyro")
+	w, f := signedInAs(t, "mira")
 	if status, out, _ := w.run("who"); status != 0 || out != "No one is in the arcade right now.\n" {
 		t.Errorf("who with nobody in = %d %q", status, out)
 	}
-	f.present = []map[string]string{{"handle": "ana", "game": "breakshot", "where": "lobby"}, {"handle": "kyro", "game": "breakshot", "where": "playing"}}
-	if status, out, _ := w.run("who"); status != 0 || out != "ana   breakshot  in the lobby\nkyro  breakshot  playing\n" {
+	f.present = []map[string]string{{"handle": "ana", "game": "breakshot", "where": "lobby"}, {"handle": "mira", "game": "breakshot", "where": "playing"}}
+	if status, out, _ := w.run("who"); status != 0 || out != "ana   breakshot  in the lobby\nmira  breakshot  playing\n" {
 		t.Errorf("who = %d %q", status, out)
 	}
 	if status, out, _ := w.run("who", "--hide"); status != 0 || out != "You are hidden from tty1 who.\n" {
 		t.Errorf("who --hide = %d %q", status, out)
 	}
-	if _, out, _ := w.run("who"); strings.Contains(out, "kyro") {
-		t.Errorf("who after --hide = %q, want kyro left out", out)
+	if _, out, _ := w.run("who"); strings.Contains(out, "mira") {
+		t.Errorf("who after --hide = %q, want mira left out", out)
 	}
 	if status, out, _ := w.run("who", "--show"); status != 0 || out != "You show in tty1 who again.\n" {
 		t.Errorf("who --show = %d %q", status, out)
@@ -1185,14 +1185,14 @@ func TestWhoListsThePlayersInAndHidesOnAsking(t *testing.T) {
 }
 
 func TestAProfileSaysWhatThePlayerShares(t *testing.T) {
-	w, f := signedInAs(t, "kyro")
-	if status, out, _ := w.run("profile", "kyro"); status != 0 || out != "kyro\nSince 2026-11-29\nTickets: 0\nNo matches played yet.\n" {
+	w, f := signedInAs(t, "mira")
+	if status, out, _ := w.run("profile", "mira"); status != 0 || out != "mira\nSince 2026-11-29\nTickets: 0\nNo matches played yet.\n" {
 		t.Errorf("profile with no games or plan = %d %q", status, out)
 	}
 	f.played = []map[string]any{{"game": "breakshot", "matches": 3}, {"game": "rustwake", "matches": 1}}
 	f.plans["player@example.com"] = "practising \x1b[31mthe break"
-	want := "kyro\nSince 2026-11-29\nTickets: 0\nPlays breakshot (3 matches)\nPlays rustwake (1 match)\nPlan: practising [31mthe break\n"
-	if status, out, _ := w.run("profile", "kyro"); status != 0 || out != want {
+	want := "mira\nSince 2026-11-29\nTickets: 0\nPlays breakshot (3 matches)\nPlays rustwake (1 match)\nPlan: practising [31mthe break\n"
+	if status, out, _ := w.run("profile", "mira"); status != 0 || out != want {
 		t.Errorf("profile = %d %q, want %q", status, out, want)
 	}
 	// An arcade that counts wins says them beside the matches.
@@ -1205,8 +1205,8 @@ func TestAProfileSaysWhatThePlayerShares(t *testing.T) {
 		{[]map[string]any{{"game": "breakshot", "matches": 3, "won": 0}}, "Plays breakshot (3 matches, none won)\n"},
 	} {
 		f.played = c.played
-		want := "kyro\nSince 2026-11-29\nTickets: 0\n" + c.want
-		if status, out, _ := w.run("profile", "kyro"); status != 0 || out != want {
+		want := "mira\nSince 2026-11-29\nTickets: 0\n" + c.want
+		if status, out, _ := w.run("profile", "mira"); status != 0 || out != want {
 			t.Errorf("profile with wins = %d %q, want %q", status, out, want)
 		}
 	}
@@ -1219,7 +1219,7 @@ func TestAProfileSaysWhatThePlayerShares(t *testing.T) {
 }
 
 func TestAPlanIsSetShownAndCleared(t *testing.T) {
-	w, _ := signedInAs(t, "kyro")
+	w, _ := signedInAs(t, "mira")
 	if _, out, _ := w.run("plan"); out != "You have no plan. tty1 plan \"...\" sets one.\n" {
 		t.Errorf("plan with none = %q", out)
 	}
@@ -1238,24 +1238,24 @@ func TestAPlanIsSetShownAndCleared(t *testing.T) {
 }
 
 func TestYourOwnProfileAloneShowsYourTickets(t *testing.T) {
-	w, f := signedInAs(t, "kyro")
+	w, f := signedInAs(t, "mira")
 	f.mu.Lock()
 	f.balance["player@example.com"] = 17
 	f.accounts["other@example.com"] = "ana"
 	f.mu.Unlock()
-	if status, out, _ := w.run("profile"); status != 0 || out != "kyro\nSince 2026-11-29\nTickets: 17\nNo matches played yet.\n" {
+	if status, out, _ := w.run("profile"); status != 0 || out != "mira\nSince 2026-11-29\nTickets: 17\nNo matches played yet.\n" {
 		t.Errorf("profile of your own = %d %q", status, out)
 	}
 	if status, out, _ := w.run("profile", "ana"); status != 0 || strings.Contains(out, "Tickets") {
 		t.Errorf("profile of another = %d %q, want no tickets", status, out)
 	}
-	if status, _, _ := w.run("profile", "kyro", "ana"); status != 2 {
+	if status, _, _ := w.run("profile", "mira", "ana"); status != 2 {
 		t.Errorf("profile of two = %d, want 2", status)
 	}
 }
 
 func TestScoresPrintsTodaysBoardAndYourPlace(t *testing.T) {
-	w, f := signedInAs(t, "kyro")
+	w, f := signedInAs(t, "mira")
 	if status, out, _ := w.run("scores", "breakshot"); status != 0 || out != "No scores of breakshot yet today (2026-11-30, UTC).\n" {
 		t.Errorf("scores with none = %d %q", status, out)
 	}
@@ -1263,23 +1263,23 @@ func TestScoresPrintsTodaysBoardAndYourPlace(t *testing.T) {
 		return map[string]any{"rank": rank, "handle": handle, "score": score}
 	}
 	f.mu.Lock()
-	f.board = map[string]any{"day": "2026-11-30", "board": []any{place(1, "ana", 9), place(2, "kyro", 10), place(3, "bob", 12)}, "you": place(2, "kyro", 10)}
+	f.board = map[string]any{"day": "2026-11-30", "board": []any{place(1, "ana", 9), place(2, "mira", 10), place(3, "bob", 12)}, "you": place(2, "mira", 10)}
 	f.mu.Unlock()
-	want := "breakshot today, 2026-11-30 (UTC)\nRANK  HANDLE  SCORE\n   1  ana         9\n   2  kyro       10  you\n   3  bob        12\n"
+	want := "breakshot today, 2026-11-30 (UTC)\nRANK  HANDLE  SCORE\n   1  ana         9\n   2  mira       10  you\n   3  bob        12\n"
 	if status, out, errs := w.run("scores", "breakshot"); status != 0 || out != want {
 		t.Errorf("scores = %d %q %q, want %q", status, out, errs, want)
 	}
 	f.mu.Lock()
-	f.board = map[string]any{"day": "2026-11-30", "board": []any{place(1, "averylonghandle1", 9)}, "you": place(14, "kyro", 125)}
+	f.board = map[string]any{"day": "2026-11-30", "board": []any{place(1, "averylonghandle1", 9)}, "you": place(14, "mira", 125)}
 	f.mu.Unlock()
-	want = "breakshot today, 2026-11-30 (UTC)\nRANK  HANDLE            SCORE\n   1  averylonghandle1      9\n  14  kyro                125  you\n"
+	want = "breakshot today, 2026-11-30 (UTC)\nRANK  HANDLE            SCORE\n   1  averylonghandle1      9\n  14  mira                125  you\n"
 	if status, out, _ := w.run("scores", "breakshot"); status != 0 || out != want {
 		t.Errorf("scores with your place under the best = %d %q, want %q", status, out, want)
 	}
 	f.mu.Lock()
-	f.board = map[string]any{"day": "2026-11-30", "board": []any{place(1, "ana", 9), place(2, "bob", 10)}, "you": place(2, "kyro", 10)}
+	f.board = map[string]any{"day": "2026-11-30", "board": []any{place(1, "ana", 9), place(2, "bob", 10)}, "you": place(2, "mira", 10)}
 	f.mu.Unlock()
-	want = "breakshot today, 2026-11-30 (UTC)\nRANK  HANDLE  SCORE\n   1  ana         9\n   2  bob        10\n   2  kyro       10  you\n"
+	want = "breakshot today, 2026-11-30 (UTC)\nRANK  HANDLE  SCORE\n   1  ana         9\n   2  bob        10\n   2  mira       10  you\n"
 	if status, out, _ := w.run("scores", "breakshot"); status != 0 || out != want {
 		t.Errorf("scores with another of your rank = %d %q, want %q: your row by the whole of it", status, out, want)
 	}
@@ -1295,7 +1295,7 @@ func TestScoresPrintsTodaysBoardAndYourPlace(t *testing.T) {
 
 func TestWhoProfileAndPlanWantASession(t *testing.T) {
 	w, _ := signingIn(t)
-	for _, command := range [][]string{{"who"}, {"profile", "kyro"}, {"profile"}, {"plan"}, {"scores", "breakshot"}, {"card"}, {"card", "--off"}} {
+	for _, command := range [][]string{{"who"}, {"profile", "mira"}, {"profile"}, {"plan"}, {"scores", "breakshot"}, {"card"}, {"card", "--off"}} {
 		if status, _, errs := w.run(command...); status != 1 || errs != "No one is signed in. tty1 login signs you in.\n" {
 			t.Errorf("%v signed out = %d %q", command, status, errs)
 		}

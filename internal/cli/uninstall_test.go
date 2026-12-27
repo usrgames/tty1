@@ -79,7 +79,7 @@ func atHome(t *testing.T) (w *world, f *fakeArcade, home string) {
 	os.Chmod(w.app.Self, 0o755)
 	w.app.Environ = []string{"HOME=" + home}
 	w.app.Manual = []byte(ownPage)
-	w.answers("player@example.com", "123456", "kyro")
+	w.answers("player@example.com", "123456", "mira")
 	if status, _, errs := w.run("login"); status != 0 {
 		t.Fatalf("login = %d %s", status, errs)
 	}
@@ -250,7 +250,7 @@ func TestUninstallOnWindowsNamesWhatIsLeft(t *testing.T) {
 		want := "This removes tty1 from this computer:\n\n" +
 			fit("  the games, pictures and settings in "+w.app.Shelf.Dir()) + "\n" +
 			fit("  tty1 itself, at "+w.app.Self+", which you delete at the end") + "\n" +
-			"\nIt signs kyro out here. The account stays: to delete it too,\nrun tty1 account delete first.\n\n" +
+			"\nIt signs mira out here. The account stays: to delete it too,\nrun tty1 account delete first.\n\n" +
 			"Type yes to go on: Signed out.\n" +
 			"The games and what tty1 kept are removed, and its folder is off your PATH.\n" +
 			"Windows keeps tty1's own file while it runs. To finish, delete this " + remains + ":\n" +
@@ -519,7 +519,7 @@ func TestUninstallSendsASessionNowhereElse(t *testing.T) {
 		tt.leave(w, w.app.Shelf.Session())
 		w.answers("yes")
 		status, out, errs := w.run("uninstall")
-		if status != 0 || errs != "" || !strings.HasSuffix(out, "Type yes to go on: "+tt.says+w.comeBack()) || strings.Contains(out, "It signs kyro out here.") != tt.named {
+		if status != 0 || errs != "" || !strings.HasSuffix(out, "Type yes to go on: "+tt.says+w.comeBack()) || strings.Contains(out, "It signs mira out here.") != tt.named {
 			t.Errorf("%s: uninstall = %d %q %q, want it to say %q", tt.what, status, out, errs, tt.says)
 		}
 		if len(f.calls) != tt.calls {

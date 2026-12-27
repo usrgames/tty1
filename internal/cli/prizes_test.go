@@ -13,10 +13,10 @@ import (
 
 const me = "player@example.com"
 
-// rich signs kyro in with tickets, and returns the world and its arcade.
+// rich signs mira in with tickets, and returns the world and its arcade.
 func rich(t *testing.T, tickets int) (*world, *fakeArcade) {
 	t.Helper()
-	w, f := signedInAs(t, "kyro")
+	w, f := signedInAs(t, "mira")
 	f.set(func() { f.balance[me] = tickets })
 	return w, f
 }
@@ -358,9 +358,9 @@ func TestMarksAndTitlesShowWhereAPlayerDoes(t *testing.T) {
 		return p
 	}
 	f.set(func() {
-		f.board = map[string]any{"day": "2026-12-01", "board": []any{place(1, "ana", 9, "♠"), place(2, "kyro", 10, "★"), place(3, "bob", 14, "")}, "you": place(2, "kyro", 10, "★")}
+		f.board = map[string]any{"day": "2026-12-01", "board": []any{place(1, "ana", 9, "♠"), place(2, "mira", 10, "★"), place(3, "bob", 14, "")}, "you": place(2, "mira", 10, "★")}
 	})
-	want := "breakshot today, 2026-12-01 (UTC)\nRANK  HANDLE  SCORE\n   1  ana ♠       9\n   2  kyro ★     10  you\n   3  bob        14\n"
+	want := "breakshot today, 2026-12-01 (UTC)\nRANK  HANDLE  SCORE\n   1  ana ♠       9\n   2  mira ★     10  you\n   3  bob        14\n"
 	if status, out, errs := w.run("scores", "breakshot"); status != 0 || out != want {
 		t.Errorf("scores with marks = %d %q, want\n%s\ngot\n%s", status, errs, want, out)
 	}
@@ -370,9 +370,9 @@ func TestMarksAndTitlesShowWhereAPlayerDoes(t *testing.T) {
 	// your row is still yours.
 	for _, odd := range []any{"🎱", "\x1b[2J", "♠♠", "→", "x", " ", "\u202e", 7, true, []string{"♠"}, map[string]string{"mark": "♠"}} {
 		f.set(func() {
-			f.board = map[string]any{"day": "2026-12-01", "board": []any{place(1, "ana", 9, odd), place(2, "kyro", 10, odd)}, "you": place(2, "kyro", 10, odd)}
+			f.board = map[string]any{"day": "2026-12-01", "board": []any{place(1, "ana", 9, odd), place(2, "mira", 10, odd)}, "you": place(2, "mira", 10, odd)}
 		})
-		want := "breakshot today, 2026-12-01 (UTC)\nRANK  HANDLE  SCORE\n   1  ana         9\n   2  kyro       10  you\n"
+		want := "breakshot today, 2026-12-01 (UTC)\nRANK  HANDLE  SCORE\n   1  ana         9\n   2  mira       10  you\n"
 		if status, out, errs := w.run("scores", "breakshot"); status != 0 || out != want {
 			t.Errorf("scores with the mark %#v = %d %q %q, want no mark printed", odd, status, out, errs)
 		}
@@ -416,7 +416,7 @@ func TestAGameIsToldWhatItsPlayerUses(t *testing.T) {
 		t.Errorf("run signed out = %d %q %q, want nothing inherited passed on", status, out, errs)
 	}
 
-	w.answers(me, "123456", "kyro")
+	w.answers(me, "123456", "mira")
 	w.run("login")
 	if status, out, errs := w.run("run", "breakshot"); status != 0 || out != "[cue=maple,felt=green,mark=none,title=none]\n" || errs != "" {
 		t.Errorf("run signed in, using nothing = %d %q %q, want each kind's default", status, out, errs)
@@ -448,7 +448,7 @@ func TestThePrizeCounterWantsASession(t *testing.T) {
 			t.Errorf("%v signed out = %d %q", command, status, errs)
 		}
 	}
-	w.answers(me, "123456", "kyro")
+	w.answers(me, "123456", "mira")
 	w.run("login")
 	for _, command := range [][]string{{"prizes"}, {"redeem", "mark", "dot"}, {"use", "mark", "dot"}} {
 		w.answers(me, "123456")

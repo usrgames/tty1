@@ -16,7 +16,7 @@ import (
 // refused, as a pipe is.
 func TestASessionOthersCanReadIsRefused(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tty1", "session.json")
-	s := Session{Relay: "https://relay.usr.games", Handle: "kyro", Token: token}
+	s := Session{Relay: "https://relay.usr.games", Handle: "mira", Token: token}
 	if err := Save(path, s); err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func TestASessionOthersCanReadIsRefused(t *testing.T) {
 		t.Errorf("Load of a session others can read = %+v %v %v, want it refused, the session with the refusal alone", got, ok, err)
 	}
 	// One that is no session tty1 wrote hands nothing back.
-	os.WriteFile(path, []byte(`{"relay":"https://relay.usr.games","handle":"kyro","token":"a\r\nb"}`), 0o644)
+	os.WriteFile(path, []byte(`{"relay":"https://relay.usr.games","handle":"mira","token":"a\r\nb"}`), 0o644)
 	if _, _, err := Load(path); errors.As(err, &notPrivate) || err == nil || !strings.HasSuffix(err.Error(), "can be read by others on this machine, so tty1 will not use it; remove it and sign in again") {
 		t.Errorf("Load of a misshapen session others can read = %v, want it refused, with nothing for logout", err)
 	}
