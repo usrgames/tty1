@@ -21,7 +21,7 @@ tty1 help all           # every command
 
 A game with no release yet is listed as having none.
 
-Some games come in one program with others. Each has its own row in `tty1 ls` and starts by its name: `tty1 putt` brings home the program that holds it, opened at putt, and keeps beside it which of its games have rows, so that each starts with no network after. Signed in, a row also shows today's best, yours, and your stamps.
+Signed in, a row also shows today's best, yours, and your stamps.
 
 ## Install
 
@@ -109,7 +109,7 @@ It says what the page `/terminals` of usr.games says, in the page's words. A tes
 
 | What | Where |
 |---|---|
-| Installed games | `~/.local/share/tty1/games/NAME/`, or under `$XDG_DATA_HOME`. Each holds what the archive held and the manifest that vouched for it; a program of several games also holds `rows.json`, which of them have rows. No game is put on your `PATH`. `tty1 uninstall` removes this folder, `tty1` itself and the line the installer added. On Windows it takes its folder off your `PATH` instead, and leaves its own file for you to delete. |
+| Installed games | `~/.local/share/tty1/games/NAME/`, or under `$XDG_DATA_HOME`. Each holds what the archive held and the manifest that vouched for it. No game is put on your `PATH`. `tty1 uninstall` removes this folder, `tty1` itself and the line the installer added. On Windows it takes its folder off your `PATH` instead, and leaves its own file for you to delete. |
 | The list of games | `https://usr.games/etc/games.json` |
 | A game's releases | `https://github.com/usrgames/NAME.6/releases`: each game's own repository is private, and its releases are published from one beside it, named for its manual page |
 | `tty1`'s own releases | `https://github.com/usrgames/tty1/releases` |
