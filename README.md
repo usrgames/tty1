@@ -31,6 +31,12 @@ Some games come in one program with others. Each has its own row in `tty1 ls` an
 curl -fsSL https://usr.games/install.sh | sh
 ```
 
+On Windows, in PowerShell:
+
+```powershell
+irm https://usr.games/install.ps1 | iex
+```
+
 **With Go:** `go install usr.games/tty1@latest`.
 
 **From a release.** Take the archive for your system from [the latest release](https://github.com/usrgames/tty1/releases/latest), with `manifest.json` and `manifest.json.sig`, and check them as [KEYS.md](https://github.com/usrgames/usr.games/blob/main/KEYS.md#check-a-release-by-hand) says. Then unpack it and put `tty1` where your shell finds it:
