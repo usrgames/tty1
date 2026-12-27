@@ -25,17 +25,19 @@ jobs:
   build:
     # Signing a release again builds nothing.
     if: ${{ !inputs.again }}
-    uses: usrgames/.github/.github/workflows/build.yml@8383ba303422fc225d9b0481f80e104ab32b718e
+    uses: usrgames/.github/.github/workflows/build.yml@b3ae837ec9cff685e2e1d18b7f656352332f9804
     with:
       name: tty1
       # The page goes in each archive, and is shipped as HTML for the site.
       man: man/tty1.1
+      # An archive for Windows on amd64 too.
+      windows: true
       rehearsal: ${{ inputs.rehearsal || false }}
 
   publish:
     needs: build
     if: ${{ !cancelled() && (needs.build.result == 'success' || inputs.again) }}
-    uses: usrgames/.github/.github/workflows/publish.yml@8383ba303422fc225d9b0481f80e104ab32b718e
+    uses: usrgames/.github/.github/workflows/publish.yml@b3ae837ec9cff685e2e1d18b7f656352332f9804
     # Two of the half's jobs write: take, which holds the release to its manifest, and publish.
     # The rest only read.
     permissions:
