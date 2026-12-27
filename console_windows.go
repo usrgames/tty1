@@ -2,7 +2,6 @@ package main
 
 import (
 	"os"
-	"os/signal"
 
 	"golang.org/x/sys/windows"
 )
@@ -28,12 +27,10 @@ func console() (leave func()) {
 	}
 }
 
-// become runs a game and ends as it ends: Windows has no way to give a process's place away. leave
-// is called before tty1 does. It returns only if the game could not start.
+// become runs a game and ends as it ends: Windows has no way to give a process's place away. Ctrl-C
+// goes to every program on the console, and is the game's to answer: launch has it caught, so it does
+// not end tty1 first. leave is called before tty1 ends. It returns only if the game could not start.
 func become(program string, args, env []string, leave func()) error {
-	// Ctrl-C goes to every program on the console, and is the game's to answer: caught, it does not
-	// end tty1 first.
-	signal.Notify(make(chan os.Signal, 1), os.Interrupt)
 	status, err := child(program, args, env, nil)
 	if err != nil {
 		return err
