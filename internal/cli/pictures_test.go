@@ -11,14 +11,14 @@ import (
 )
 
 // The floor asks for finer pictures in true colour alone. In 256 colours, and under NO_COLOR, it
-// asks for none, whatever the terminal could show.
+// asks for none, whatever the terminal could show. Windows has true colour without COLORTERM.
 func TestOnlyATrueColourFloorShowsPictures(t *testing.T) {
 	for _, c := range []struct {
 		env  []string
 		want bool
 	}{
 		{[]string{"COLORTERM=truecolor"}, true},
-		{nil, false},
+		{nil, !posix},
 		{[]string{"COLORTERM=truecolor", "NO_COLOR=1"}, false},
 	} {
 		w := newWorld(t)
