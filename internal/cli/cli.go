@@ -205,7 +205,7 @@ func (a *App) Run(ctx context.Context, args []string) int {
 		return a.status(a.who(ctx, strings.Join(rest, "")))
 	case "profile":
 		if len(rest) > 1 {
-			return a.misuse("tty1 profile takes one handle, or none for your own, as in: tty1 profile kyro.")
+			return a.misuse("tty1 profile takes one handle, or none for your own, as in: tty1 profile ada.")
 		}
 		return a.status(a.profile(ctx, strings.Join(rest, "")))
 	case "scores":
