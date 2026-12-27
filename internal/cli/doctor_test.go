@@ -29,7 +29,7 @@ func TestDoctorSaysWhatTheTerminalCanDo(t *testing.T) {
 			[]string{"Keys you can hold   yes", "You can walk and turn at once.", "All the colours     yes", "24-bit colour.", "A big window        132 by 43", enough},
 			[]string{"Ghostty", "COLORTERM", "256", "Smaller", "only one key", "Only one key"}},
 		{"one that does not report key releases", with(func(t *engine.Terminal) { t.KeyReleases = false }),
-			[]string{"Keys you can hold   no", "Only one key stays held at a time. " + stillPlays, "Ghostty, kitty, WezTerm, foot, iTerm2, Alacritty, Rio, Warp.", "All the colours     yes"},
+			[]string{"Keys you can hold   no", "Only one key stays held at a time. " + stillPlays, "Ghostty, kitty, WezTerm, foot, iTerm2, Alacritty, Rio, Warp, Windows Terminal 1.25 or newer.", "All the colours     yes"},
 			[]string{"You can walk and turn at once", "COLORTERM"}},
 		{"one that does not say it has 24-bit colour", with(func(t *engine.Terminal) { t.TrueColor = false }),
 			[]string{"All the colours     256", "The games paint in the nearest of 256 colours here.", wordLost, "  export COLORTERM=truecolor", "Keys you can hold   yes"},
@@ -109,8 +109,11 @@ func TestItsWordsAreThePagesWords(t *testing.T) {
 		t.Skipf("no page to hold the words to: %v", err)
 	}
 	// The page's text, as a reader has it: no tags, one space between words.
-	text := html.UnescapeString(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(string(raw), " "))
-	text = strings.ToLower(strings.Join(strings.Fields(text), " "))
+	read := func(source string) string {
+		text := html.UnescapeString(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(source, " "))
+		return strings.ToLower(strings.Join(strings.Fields(text), " "))
+	}
+	text := read(string(raw))
 
 	for _, words := range []string{keysTitle, coloursTitle, windowTitle, walkAndTurn, oneKey, stillPlays, trueColour, nearest256, wordLost, setColour, enough, sharper} {
 		if !strings.Contains(text, strings.ToLower(words)) {
@@ -118,16 +121,19 @@ func TestItsWordsAreThePagesWords(t *testing.T) {
 		}
 	}
 
-	_, after, found := strings.Cut(text, "tell it:")
-	names, _, ended := strings.Cut(after, "in the others")
+	_, after, found := strings.Cut(string(raw), "tell it:")
+	names, _, ended := strings.Cut(after, "In the others")
 	if !found || !ended {
 		t.Fatal("the page no longer names its terminals between \"tell it:\" and \"In the others\": find them again")
 	}
-	var mine []string
+	var theirs, mine []string
+	for _, item := range regexp.MustCompile(`(?s)<li\b.*?</li>`).FindAllString(names, -1) {
+		theirs = append(theirs, read(item))
+	}
 	for _, name := range keyTerminals {
 		mine = append(mine, strings.ToLower(name))
 	}
-	if theirs := strings.Fields(names); !slices.Equal(theirs, mine) {
-		t.Errorf("the page names %v as reporting key releases, and doctor names %v", theirs, mine)
+	if !slices.Equal(theirs, mine) {
+		t.Errorf("the page names %q as reporting key releases, and doctor names %q", theirs, mine)
 	}
 }

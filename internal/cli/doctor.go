@@ -30,7 +30,7 @@ const (
 const enoughCols, enoughRows = 80, 24
 
 // The terminals the page names as telling a game when a key is let go.
-var keyTerminals = []string{"Ghostty", "kitty", "WezTerm", "foot", "iTerm2", "Alacritty", "Rio", "Warp"}
+var keyTerminals = []string{"Ghostty", "kitty", "WezTerm", "foot", "iTerm2", "Alacritty", "Rio", "Warp", "Windows Terminal 1.25 or newer"}
 
 // doctor looks at the terminal tty1 is running in and says what it found: what a game can do
 // here, and what to change where something can be. It fails only where a game could not run at
